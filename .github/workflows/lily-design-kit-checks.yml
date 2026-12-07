@@ -258,3 +258,125 @@ jobs:
             ${{ runner.temp }}/*.log
           if-no-files-found: warn
           retention-days: 30
+
+  # The same kit, on a second official version, with the same Overlay and the same profiles. Nothing is
+  # re-extracted and nothing of the design is regenerated: the ZIP from the job above is unpacked and installed
+  # into a clean checkout of the older tag, and what happens is recorded either way. If an anchor or a profile no
+  # longer matches, this says which one, which is the answer a future update needs.
+  reuse:
+    name: The same kit on a second official version
+    needs: [kit]
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take the kit the job above packed, and check it is that one
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/from-kit" "$RUNNER_TEMP/unpacked"
+          gh run download --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+            --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-kit"
+          cp "$RUNNER_TEMP/from-kit/LilyDesignKit-source.zip" "$RUNNER_TEMP/kit.zip"
+          sha=$(shasum -a 256 "$RUNNER_TEMP/kit.zip" | cut -d' ' -f1)
+          echo "kit sha256 $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+          unzip -q "$RUNNER_TEMP/kit.zip" -d "$RUNNER_TEMP/unpacked"
+          [[ -d $RUNNER_TEMP/unpacked/LilyDesignKit ]] || { echo "::error::the ZIP has no LilyDesignKit folder"; exit 1; }
+
+      - name: Install it into the older official tag
+        id: second
+        run: |
+          set -euo pipefail
+          kit="$RUNNER_TEMP/unpacked/LilyDesignKit"
+          host="$RUNNER_TEMP/second"
+          git clone --quiet https://github.com/Visxoz/Lily-ios.git "$host"
+          # v1.0.7, the release before the one the kit is built on.
+          git -C "$host" checkout --quiet v1.0.7
+          commit=$(git -C "$host" rev-parse HEAD)
+          echo "second=$commit" >> "$GITHUB_OUTPUT"
+          echo "second official ${commit:0:12} (v1.0.7)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+          plan=stopped
+          if bash "$kit/scripts/install-lily-design.sh" --host "$host" --dry-run \
+               --plan-out "$RUNNER_TEMP/second-plan.json" > "$RUNNER_TEMP/second-plan.log" 2>&1; then
+            plan=planned
+          fi
+          install=stopped
+          if [[ $plan == planned ]] && bash "$kit/scripts/install-lily-design.sh" --host "$host" \
+               > "$RUNNER_TEMP/second-install.log" 2>&1; then
+            install=installed
+          fi
+          verify=not-run
+          if [[ $install == installed ]]; then
+            verify=failed
+            bash "$kit/scripts/verify-lily-design.sh" --host "$host" > "$RUNNER_TEMP/second-verify.log" 2>&1 \
+              && verify=passed
+          fi
+          echo "plan=$plan" >> "$GITHUB_OUTPUT"
+          echo "install=$install" >> "$GITHUB_OUTPUT"
+          echo "verify=$verify" >> "$GITHUB_OUTPUT"
+          {
+            echo "### The same kit on v1.0.7"
+            echo ''
+            echo "| step | result |"
+            echo "|---|---|"
+            echo "| plan | $plan |"
+            echo "| install | $install |"
+            echo "| verify | $verify |"
+            echo ''
+            if [[ $plan != planned ]]; then
+              echo 'What stopped it:'
+              echo '```'
+              tail -6 "$RUNNER_TEMP/second-plan.log"
+              echo '```'
+            elif [[ $install != installed ]]; then
+              echo 'What stopped it:'
+              echo '```'
+              tail -6 "$RUNNER_TEMP/second-install.log"
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record what the second version did
+        if: always()
+        env:
+          SECOND: ${{ steps.second.outputs.second }}
+          PLAN: ${{ steps.second.outputs.plan }}
+          INSTALL: ${{ steps.second.outputs.install }}
+          VERIFY: ${{ steps.second.outputs.verify }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/record"
+          jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --arg second "${SECOND:-unknown}" --arg plan "${PLAN:-not-run}" \
+                --arg install "${INSTALL:-not-run}" --arg verify "${VERIFY:-not-run}" \
+                --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                '{at: $at, run: $run, kind: "reuse", secondCommit: $second, sameKit: true,
+                  plan: $plan, install: $install, verify: $verify, compiled: false}' \
+            > "$RUNNER_TEMP/record/reuse.json"
+          cd "$RUNNER_TEMP/record"
+          git init --quiet
+          git config user.name "Lily design kit"
+          git config user.email "noreply@github.com"
+          git add reuse.json
+          git commit --quiet -m "Reuse on ${SECOND:0:12} at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push --quiet --force \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            HEAD:refs/heads/lilydesign-reuse
+
+      - name: Keep the second version's logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesign-reuse-v1.0.7
+          path: |
+            ${{ runner.temp }}/second-plan.json
+            ${{ runner.temp }}/second-*.log
+          if-no-files-found: warn
+          retention-days: 30
