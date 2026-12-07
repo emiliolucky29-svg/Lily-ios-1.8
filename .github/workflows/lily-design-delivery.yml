@@ -253,6 +253,56 @@ jobs:
           if-no-files-found: warn
           retention-days: 30
 
+      - name: Record the links and the errors on a branch of its own
+        if: always()
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          BUILD: ${{ steps.build.outcome }}
+          KIT_TESTS: ${{ steps.kit_tests.outcome }}
+          HOST_TESTS: ${{ steps.host_tests.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          IPA: ${{ steps.ipa.outcome }}
+        run: |
+          set -euo pipefail
+          # The one place a run's own result can be read afterwards from anywhere: a small file on a branch that holds
+          # nothing else. main, the release path and the tags are never touched.
+          mkdir -p "$RUNNER_TEMP/record"
+          errors='[]'
+          if [[ -s $RUNNER_TEMP/errors.txt ]]; then
+            errors=$(head -120 "$RUNNER_TEMP/errors.txt" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          fi
+          downloads='{}'
+          if [[ -s $RUNNER_TEMP/downloads.txt ]]; then
+            downloads=$(awk -F= '
+              /^DOWNLOAD_(.*)_URL=/     { url[$1] = substr($0, index($0, "=") + 1) }
+              /^DOWNLOAD_(.*)_SHA256=/  { sha[$1] = substr($0, index($0, "=") + 1) }
+              /^DOWNLOAD_(.*)_STATUS=/  { st[$1]  = substr($0, index($0, "=") + 1) }
+              END {
+                for (k in url) {
+                  label = k; gsub(/^DOWNLOAD_|_URL$/, "", label)
+                  printf "%s\t%s\t%s\t%s\n", label, url[k], sha[k], st[k]
+                }
+              }' "$RUNNER_TEMP/downloads.txt" | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
+          fi
+          jq -n \
+            --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
+            --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" --arg ipa "${IPA:-not run}" \
+            --argjson downloads "$downloads" --argjson errors "$errors" \
+            '{at: $at, run: $run, designSource: $design, upstream: $upstream,
+              outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint, ipa: $ipa},
+              downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
+          cd "$RUNNER_TEMP/record"
+          git init --quiet
+          git config user.name "Lily design delivery"
+          git config user.email "noreply@github.com"
+          git add links.json
+          git commit --quiet -m "Delivery for ${UPSTREAM:0:12} at ${at}"
+          git push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" HEAD:refs/heads/lilydesign-delivery
+          echo "recorded on the lilydesign-delivery branch"
+
       - name: Record the result on the delivery branch
         if: always()
         env:
