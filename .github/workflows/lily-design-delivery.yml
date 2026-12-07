@@ -112,6 +112,16 @@ jobs:
           bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
           { echo '### Install'; echo '```'; sed -n '/Sorting the overlay/,$p' "$RUNNER_TEMP/install.log" | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: What each replaced official file had, and ours does not
+        if: always()
+        run: |
+          set -euo pipefail
+          # Every replaced file is compared with the official version it displaced, declaration by declaration, so a
+          # dropped capability is named rather than assumed absent.
+          bash "$KIT/scripts/compare-replaced-files.sh" --host "$PWD/$HOST" \
+            --out "$RUNNER_TEMP/replaced-files.json" 2>&1 | tee "$RUNNER_TEMP/compare.log" || true
+          { echo '### Replaced official files'; echo '```'; head -100 "$RUNNER_TEMP/compare.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: The kit's own tests
         id: kit_tests
         continue-on-error: true
@@ -247,6 +257,7 @@ jobs:
             ${{ runner.temp }}/LilyDesignKit-source.zip
             ${{ runner.temp }}/Lily-Custom-Unsigned.ipa
             ${{ runner.temp }}/compatibility-report.json
+            ${{ runner.temp }}/replaced-files.json
             ${{ runner.temp }}/downloads.txt
             ${{ runner.temp }}/errors.txt
             ${{ runner.temp }}/*.log
