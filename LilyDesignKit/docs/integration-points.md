@@ -67,6 +67,34 @@ cached page when a menu is used away from the page. **This is the second and las
 one line. Without it the page actions would update the cache and leave the screen behind, which is worse than not
 having them.
 
+## The 46 replaced files, and what happens to what they had
+
+The install replaces an official file wherever the design has one at the same path. That is a real risk, so it is
+checked rather than trusted:
+
+`scripts/compare-replaced-files.sh` reads each official file from the host's `HEAD`, extracts the declarations it makes
+(types, functions, properties, cases) and reports the ones the design's version does not declare. Every entry it prints
+is a place where the design may have dropped something official still needs. It is a declaration-level filter, not a
+verdict: it cannot see that a body changed, so the entries are reviewed by hand and the outcome goes in
+`docs/feature-coverage.json`.
+
+The three outcomes, and what each demands:
+
+| Outcome | What it means | What to do |
+|---|---|---|
+| the design's version is a superset | every official declaration is still there | nothing; the design is the official file with our drawing |
+| official gained a member the design lacks | a capability the official screen offered | port it into the design's file, or reach it through an official surface, and record which |
+| official changed a body the design also changed | both sides edited the same logic | keep the design's presentation and take the official behaviour, line by line |
+
+The known case is `Theme`: official has `accentGradient`, `greetingGradient`, `accentBlend` and `titleShade`, which our
+version never had. That is why the design's colours are `DesignTheme` in their own file and the official `Theme` is
+never replaced — the verifier checks that it still carries `accentGradient`.
+
+Official's newer files — `Replay*`, folders, imports, `LyricShare`, `LyricVideo`, `ChaptersPanel`, `NowPlayingTopBar`,
+`PhoneLyrics`, `SungText`, `LyricCard`, `TrackSwipe`, `CreditsSheet`, `VersionsSheet`, `EpisodeMark`, `FastScroller`,
+`TrackSelection` — are **not** in the design's overlay, so they are never replaced and stay in the build. What they
+lack is an entry point from the design's screens, which is a separate question from whether the file survived.
+
 ## 5. Nothing else
 
 - **No `project.pbxproj` edit.** See above.
