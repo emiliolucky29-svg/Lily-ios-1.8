@@ -61,8 +61,8 @@ final class PlaybackClock: Sendable {
         pin(seconds, since: nil)
     }
 
-    func run() {
-        let now = mach_absolute_time()
+    func run(after delay: TimeInterval = 0) {
+        let now = mach_absolute_time() &+ AVAudioTime.hostTime(forSeconds: max(0, delay))
         state.withLock { state in
             if state.since == nil {
                 state.since = now

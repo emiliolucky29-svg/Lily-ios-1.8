@@ -1,218 +1,168 @@
 import SwiftUI
 import YTMCore
 
+/// Search as Apple Music sets it: the field in the tab bar, the scopes along the top and the results in one list.
 struct SearchScreen: View {
-    private static let suggestDelay: Duration = .milliseconds(150)
-    private static let suggestFrom = 2
-    private static let suggestionLimit = 8
-    private static let filters = ["All"] + SearchKind.allCases.map(\.title)
+    /// Waits out a pause in typing, so a query is asked for once rather than letter by letter.
+    private static let searchDelay: Duration = .milliseconds(350)
+    /// Shorter queries match too much to be worth asking for.
+    private static let searchFrom = 2
+    /// In Apple Music's order, with videos last as only YouTube Music lists them.
+    private static let scopes: [(title: String, kind: SearchKind?)] = [
+        (title: "Top Results", kind: nil),
+        (title: "Artists", kind: .artists),
+        (title: "Albums", kind: .albums),
+        (title: "Songs", kind: .songs),
+        (title: "Playlists", kind: .playlists),
+        (title: "Videos", kind: .videos),
+    ]
 
     @Environment(AppModel.self) private var app
-    @State private var query = ""
-    /// Typed since focusing the field, so suggestions replace the recent searches.
-    @State private var typed = false
-    @State private var suggestions: [String] = []
-    @State private var shown: String?
-    /// An index into `filters`; each new search starts on All, with its top result.
+    @Environment(\.theme) private var theme
+    /// An index into `scopes`; each new search starts on Top Results.
     @State private var filter = 0
+    @State private var shown: String?
 
     var body: some View {
-        @Bindable var app = app
         let recents = app.history.searches.queries
-        // The results stay in the tree under the choices, so cancelling a search shows them again where they were.
-        ZStack {
-            if let shown {
-                let route = Route.search(shown, filter == 0 ? nil : SearchKind.allCases[filter - 1])
-                PageScreen(route: route)
-                    .id(route)
-                    // Covered by the choices while searching, so VoiceOver skips it.
-                    .accessibilityHidden(app.isSearching)
-            } else if recents.isEmpty {
-                SearchPrompt()
+        VStack(spacing: 0) {
+            if shown != nil {
+                SearchScopes(selection: $filter, titles: Self.scopes.map(\.title))
             }
-            // Before the first search, recent searches fill the page instead of waiting for focus.
-            if app.isSearching || (shown == nil && !recents.isEmpty) {
-                SearchChoices(
-                    choices: showsRecent ? recents : suggestions,
-                    recent: showsRecent,
-                    pick: search
-                )
+            ZStack {
+                if let shown {
+                    let route = Route.search(shown, Self.scopes[filter].kind)
+                    PageScreen(route: route)
+                        // A page of its own for each kind, which loads as it arrives.
+                        .id(route)
+                }
+                if self.shown == nil {
+                    // An empty field browses Explore's shelves rather than a blank page, as Apple Music offers
+                    // its categories under the field.
+                    SearchBrowse(choices: recents, pick: pick, app: app)
+                }
             }
         }
-        // Our own bar, as the system's field always takes a row of its own under the account button on iPhone, and
-        // focus doesn't reach a field put in the toolbar. The filters share it, as a bar on the results would dim the
-        // top of the choices over them.
-        .safeAreaBar(edge: .top) {
-            VStack(spacing: 0) {
-                GlassEffectContainer(spacing: 12) {
-                    HStack(spacing: 12) {
-                        SearchField(query: $query, isSearching: $app.isSearching) { search(query) }
-                        AccountButton(edge: 44)
-                            .glassEffect(.regular.interactive(), in: Circle())
+        .background(theme.panel)
+        .toolbar(.hidden, for: .navigationBar)
+        .task(id: searchKey) { await search(searchKey) }
+        .onSubmit(of: .search) {
+            if let key = searchKey { app.history.recordSearch(key) }
+            app.isSearching = false
+        }
+        .onChange(of: app.isSearching) { _, active in
+            // Cancelled, the field names the results under it again.
+            guard !active, let shown else { return }
+            app.searchQuery = shown
+        }
+    }
+
+    /// The query to search for, or nil while it is too short to be worth asking for.
+    private var searchKey: String? {
+        let trimmed = app.searchQuery.trimmingCharacters(in: .whitespacesAndNewlines)
+        return trimmed.count >= Self.searchFrom ? trimmed : nil
+    }
+
+    /// Waits out a pause in typing, then asks for the query's results.
+    private func search(_ query: String?) async {
+        guard let query else {
+            if shown != nil { shown = nil }
+            return
+        }
+        guard query != shown else { return }
+        try? await Task.sleep(for: Self.searchDelay)
+        guard !Task.isCancelled, query == searchKey else { return }
+        filter = 0
+        shown = query
+    }
+
+    /// A recent search, which the field names as it opens its results.
+    private func pick(_ choice: String) {
+        app.searchQuery = choice
+        app.isSearching = false
+        app.history.recordSearch(choice)
+        filter = 0
+        shown = choice
+    }
+}
+
+/// The kinds a search can be narrowed to, the first filled with the accent as the reference fills it.
+private struct SearchScopes: View {
+    @Binding var selection: Int
+    let titles: [String]
+
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        ScrollView(.horizontal) {
+            HStack(spacing: 6) {
+                ForEach(titles.indices, id: \.self) { index in
+                    let active = selection == index
+                    Button { selection = index } label: {
+                        Text(titles[index])
+                            .scaledFont(16, weight: .semibold)
+                            .foregroundStyle(active ? theme.onColour : theme.text)
+                            .lineLimit(1)
+                            .padding(.horizontal, 14)
+                            .frame(height: 34)
+                            .background {
+                                if active { Capsule().fill(theme.accent) }
+                            }
+                            .contentShape(Capsule())
                     }
-                }
-                .padding(.bottom, 4)
-                if shown != nil, !app.isSearching {
-                    PillGroup(titles: Self.filters, selection: $filter)
-                        .padding(.vertical, 8)
+                    .buttonStyle(PressScale(scale: 0.96))
+                    .accessibilityAddTraits(active ? .isSelected : [])
                 }
             }
             .padding(.horizontal, Metrics.pagePadding)
         }
-        .toolbar(.hidden, for: .navigationBar)
-        .onChange(of: app.isSearching) { _, active in
-            // Each focus starts with the recent searches, even over the last query.
-            typed = false
-            guard !active else { return }
-            suggestions = []
-            // Cancelled, the field names the results under it again.
-            if let shown { query = shown }
-        }
-        .onChange(of: query) {
-            if app.isSearching { typed = true }
-        }
-        .task(id: suggestKey) { await suggest(suggestKey) }
-    }
-
-    private var showsRecent: Bool {
-        query.isEmpty || !typed
-    }
-
-    /// The query to suggest for, or nil when none is wanted; each change restarts the wait, dropping the last request.
-    private var suggestKey: String? {
-        guard app.isSearching, !showsRecent else { return nil }
-        let trimmed = query.trimmingCharacters(in: .whitespaces)
-        return trimmed.count >= Self.suggestFrom ? trimmed : nil
-    }
-
-    private func suggest(_ query: String?) async {
-        guard let query else {
-            suggestions = []
-            return
-        }
-        do {
-            try await Task.sleep(for: Self.suggestDelay)
-        } catch {
-            return
-        }
-        let found = await app.api.suggestions(for: query)
-        guard !Task.isCancelled else { return }
-        suggestions = Array(found.prefix(Self.suggestionLimit))
-    }
-
-    private func search(_ text: String) {
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard !trimmed.isEmpty else { return }
-        app.isSearching = false
-        query = trimmed
-        app.history.recordSearch(trimmed)
-        app.navigation(for: .search).routes.removeAll()
-        filter = 0
-        shown = trimmed
+        .scrollIndicators(.hidden)
+        .scrollClipDisabled()
+        .padding(.top, 10)
+        .padding(.bottom, 6)
     }
 }
 
-private struct SearchField: View {
-    @Binding var query: String
-    @Binding var isSearching: Bool
-    let submit: () -> Void
-
-    @Environment(\.theme) private var theme
-    @FocusState private var focused: Bool
-
-    var body: some View {
-        HStack(spacing: 8) {
-            IconView(icon: .search, size: 17, colour: theme.textSecondary)
-            TextField("What do you want to play?", text: $query)
-                .scaledFont(17)
-                .foregroundStyle(theme.text)
-                .focused($focused)
-                .submitLabel(.search)
-                .onSubmit(submit)
-                .accessibilityAddTraits(.isSearchField)
-                .accessibilityAction(.escape) { isSearching = false }
-            if isSearching {
-                // Clears the text first, as the system's field does, then ends the search.
-                IconButton(icon: .close, size: 44, iconSize: 15) {
-                    if query.isEmpty { isSearching = false } else { query = "" }
-                }
-                .accessibilityLabel(query.isEmpty ? "Cancel" : "Clear text")
-            }
-        }
-        .padding(.leading, 14)
-        .padding(.trailing, isSearching ? 0 : 14)
-        .frame(maxWidth: .infinity, minHeight: 44)
-        // The whole capsule focuses the field, not only its line of text.
-        .contentShape(Capsule())
-        .onTapGesture { focused = true }
-        .glassEffect(.regular.interactive(), in: Capsule())
-        // Only focus starts a search: the keyboard going, as a scroll or a sheet sends it, leaves the search open.
-        .onChange(of: focused) { if $1 { isSearching = true } }
-        .onChange(of: isSearching) { focused = $1 }
-    }
-}
-
-private struct SearchChoices: View {
+/// The searches this phone made lately, offered above Explore's shelves while the field is empty. Its rows are part
+/// of the browse's own scroll, so it doesn't scroll them itself.
+struct SearchChoices: View {
     let choices: [String]
-    let recent: Bool
     let pick: (String) -> Void
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
 
     var body: some View {
-        List {
+        VStack(spacing: 0) {
             ForEach(choices, id: \.self) { choice in
-                HStack(spacing: 14) {
+                HStack(spacing: 0) {
                     Button { pick(choice) } label: {
                         HStack(spacing: 14) {
-                            IconView(icon: recent ? .history : .search, size: 18, colour: theme.textSecondary)
+                            IconView(icon: .history, size: 18, colour: theme.textSecondary)
                             Text(choice)
-                                .scaledFont(15)
+                                .scaledFont(16)
                                 .foregroundStyle(theme.text)
                                 .lineLimit(1)
                                 .frame(maxWidth: .infinity, alignment: .leading)
                         }
+                        .padding(.leading, Metrics.pagePadding)
+                        .frame(minHeight: 52)
                         .contentShape(Rectangle())
                     }
-                    .buttonStyle(.plain)
-                    if recent {
-                        IconButton(icon: .close, iconSize: 16) { remove(choice) }
-                            .accessibilityLabel("Remove \u{201C}\(choice)\u{201D}")
-                    }
+                    .buttonStyle(RowPress())
+                    IconButton(icon: .close, iconSize: 15) { remove(choice) }
+                        .accessibilityLabel("Remove \u{201C}\(choice)\u{201D}")
+                        .padding(.trailing, 8)
                 }
-                .listRowBackground(theme.panel)
-                .listRowSeparator(.hidden)
-                .swipeActions(edge: .trailing) {
-                    if recent {
-                        Button("Remove", role: .destructive) { remove(choice) }
-                    }
-                }
+                theme.divider
+                    .frame(height: 1)
+                    .padding(.leading, Metrics.pagePadding + 32)
             }
         }
-        .listStyle(.plain)
-        .scrollContentBackground(.hidden)
-        .background(theme.panel)
-        .scrollDismissesKeyboard(.immediately)
     }
 
     /// Animated, so rows slide out rather than snap.
     private func remove(_ choice: String) {
         withAnimation { app.history.removeSearch(choice) }
-    }
-}
-
-private struct SearchPrompt: View {
-    @Environment(\.theme) private var theme
-
-    var body: some View {
-        VStack(spacing: 16) {
-            IconView(icon: .search, size: 48, colour: theme.textDim)
-            Text("What do you want to play?")
-                .scaledFont(18, weight: .semibold)
-                .foregroundStyle(theme.textSecondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-        .background(theme.panel)
     }
 }

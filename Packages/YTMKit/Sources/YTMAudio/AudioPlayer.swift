@@ -27,6 +27,40 @@ import Network
         didSet { sendStereo() }
     }
 
+    /// User preference only. The graph independently gates the effect by route and Mono.
+    public var spatializeStereo = false {
+        didSet {
+            let requested = spatializeStereo
+            engine.send { $0.graph.setSpatializeStereo(requested) }
+        }
+    }
+
+    /// R7 listening candidate, kept with the app and applied as it is chosen. Not exposed in normal Settings: the
+    /// Spatialize stereo switch turns on the externalizing candidate, and Sound Lab chooses among all of them.
+    public var spatialCandidate = "externalizedStereo" {
+        didSet {
+            let candidate = spatialCandidate
+            engine.send { $0.graph.setSpatialCandidate(candidate) }
+        }
+    }
+
+    /// The measured BRIR set the renderer is built from. A change rebuilds it, as a device change rebuilds the
+    /// output: the sound carries on from the same position after a short gap. A candidate change never rebuilds.
+    public var spatialProfile = "d1" {
+        didSet {
+            let profile = spatialProfile
+            engine.send { $0.setSpatialProfile(profile) }
+        }
+    }
+
+    /// The acoustic room the renderer is built from, as `depth+late`. A change rebuilds it as a set change does.
+    public var spatialAcoustic = "measured+full" {
+        didSet {
+            let acoustic = spatialAcoustic
+            engine.send { $0.setSpatialAcoustic(acoustic) }
+        }
+    }
+
     /// Both sides in each ear.
     public var mono = false {
         didSet { sendStereo() }
@@ -162,6 +196,30 @@ import Network
     public func seek(to seconds: Double) {
         let session = session
         engine.send { $0.seek(to: seconds, session: session) }
+    }
+
+    /// Only for an explicit diagnostic replay. Stops the old output before constructing another graph.
+    /// User settings stay here, not in the temporary graph, and are reapplied even after a neutral comparison.
+    public func useDiagnosticGraph(_ mode: AudioDiagnosticGraph) {
+        stop()
+        engine.send {
+            $0.diagnosticMode = mode
+            $0.rebuildGraph()
+        }
+        let spatial = spatializeStereo
+        engine.send { $0.graph.setSpatializeStereo(spatial) }
+        let candidate = spatialCandidate
+        engine.send { $0.graph.setSpatialCandidate(candidate) }
+        let (equaliser, crossfeed, widen, mono, balance, speed) = (equaliser, crossfeed, widen, mono, balance, speed)
+        engine.send {
+            $0.setEqualiser(enabled: equaliser.enabled, gains: equaliser.gains)
+            $0.setStereo(crossfeed: crossfeed, widen: widen, mono: mono, balance: balance)
+            $0.setSpeed(speed)
+        }
+    }
+
+    public func diagnosticSnapshot() async -> String {
+        await engine.diagnosticDescription()
     }
 
     /// Of the sound heard; cheap enough to read every frame.

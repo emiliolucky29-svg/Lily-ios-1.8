@@ -151,7 +151,8 @@ extension PlayerController {
         if next {
             for track in tracks.reversed() { queue.playNext(track) }
         } else {
-            queue.append(contentsOf: tracks)
+            // Before AutoPlay's recommendations, so a song added to the queue plays after the queue's own songs.
+            queue.appendExplicit(tracks)
         }
         queueEdited()
         let what = tracks.count == 1 ? "“\(first.title)”" : Formatting.songs(tracks.count)
@@ -178,7 +179,7 @@ extension PlayerController {
             switch result {
             case .success(let tracks):
                 let first = queue.nextId
-                appendUnique(tracks)
+                appendUnique(tracks, origin: forAutoplay ? .autoplay : .context)
                 // Unless another song started meanwhile.
                 if forAutoplay, autoplayed?.seed == seed { autoplayed?.entries = first..<queue.nextId }
             case .failure(let error) where forAutoplay:
@@ -191,16 +192,16 @@ extension PlayerController {
     }
 
     /// Once each: a song's radio leaves out the song itself, but may repeat others.
-    func appendUnique(_ tracks: [Track]) {
+    func appendUnique(_ tracks: [Track], origin: Queue<Track>.Entry.Origin = .context) {
         var known = Set(queue.items.map(\.id))
-        appendShuffledIn(tracks.filter { known.insert($0.id).inserted })
+        appendShuffledIn(tracks.filter { known.insert($0.id).inserted }, origin: origin)
     }
 
     /// Leaves out blocked artists' songs. While shuffled, among the songs still to play, so one may now be next.
-    private func appendShuffledIn(_ tracks: [Track]) {
+    private func appendShuffledIn(_ tracks: [Track], origin: Queue<Track>.Entry.Origin = .context) {
         let tracks = tracks.leavingOut(settings.value.blockedArtists)
         guard !tracks.isEmpty else { return }
-        queue.extend(tracks)
+        queue.extend(tracks, origin: origin)
         dropStaleNext()
         prefetchNext()
     }
@@ -222,7 +223,8 @@ extension PlayerController {
                 complete = complete && step.whole
                 let all = page.headerTracks
                 guard all.count > shown else { continue }
-                appendShuffledIn(Array(all[shown...]))
+                // The rest of the page is the playlist's own, like the songs it started with.
+                appendShuffledIn(Array(all[shown...]), origin: .context)
                 shown = all.count
             }
             if complete { whole?(page) }

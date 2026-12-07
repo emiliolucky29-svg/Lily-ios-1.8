@@ -96,11 +96,14 @@ extension PlayerController {
         if paused {
             audio.pause()
         } else {
-            activateAudioSession()
+            guard activateAudioSession() else { return }
             audio.resume()
         }
         isPlaying = !paused
-        if paused { recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube) }
+        if paused {
+            if isMixing { isMixing = false }
+            recorder.flushWatch(.now, paused: true, reporting: reportsToYouTube)
+        }
         updateBuffering()
         publishPlayback()
     }
@@ -164,6 +167,8 @@ extension PlayerController {
         playback.started = false
         playback.loading = true
         playback.stalled = false
+        // A blend the song skipped from was never heard to its end.
+        if isMixing { isMixing = false }
         playback.duration = track.seconds
         playback.requestedAt = .now
         playback.currentPremium = false
@@ -215,8 +220,15 @@ extension PlayerController {
         let start = resumePosition()
         do {
             let item = try audioItem(for: track, stream: prefetched.stream)
+            guard activateAudioSession() else {
+                // A session failure is not a damaged song: keep this selection and position for an explicit retry.
+                stop()
+                playback.heldPosition = start
+                playback.resume = (track.id, start)
+                publishPlayback(at: start)
+                return
+            }
             playback.itemID = item.id
-            activateAudioSession()
             audio.play(item, from: start, paused: !isPlaying)
             // Kept with when it was resolved, so previous, a jump back or repeat one plays it again without asking.
             prefetcher.storePlaying(track.id, prefetched)
@@ -321,6 +333,7 @@ extension PlayerController {
         playback.started = false
         playback.loading = false
         playback.itemID = nil
+        if isMixing { isMixing = false }
         resolving?.cancel()
         reopenWait?.cancel()
         gapless.unqueue(into: &prefetcher)

@@ -6,10 +6,12 @@ struct SectionRows: View {
     let section: YTMCore.Section
     /// The page's width inside its padding.
     let width: CGFloat
+    /// Home's lead shelf, drawn as the references' posters rather than as small cards with labels under them.
+    var posters = false
 
     var body: some View {
         if !section.title.isEmpty {
-            SectionHeader(title: section.title, more: section.more)
+            SectionHeader(title: section.title, more: section.more, compact: posters)
         }
         switch section {
         case .tracks(let tracks):
@@ -23,8 +25,14 @@ struct SectionRows: View {
         case .cards(let cards):
             switch cards.layout {
             case .carousel:
-                CarouselRow(cards: cards.cards)
-                    .padding(.bottom, 8)
+                if posters {
+                    // The lead recommendation shelf is taller and narrower than the other Home card rows.
+                    PosterRow(cards: cards.cards, contentWidth: width)
+                        .padding(.bottom, 26)
+                } else {
+                    CarouselRow(cards: cards.cards)
+                        .padding(.bottom, 8)
+                }
             case .grid where width > 0:
                 CardGrid(cards: cards.cards, width: width)
             case .chips where width > 0:
@@ -58,5 +66,31 @@ private struct SectionTrack: View {
         ) { app.player.play(section, at: index) }
         .modifier(EntryDrag(track: track, index: index))
         .padding(.horizontal, Metrics.pagePadding)
+    }
+}
+
+
+
+/// The phone's listening history, the second shelf Home shows, as the references lay it out.
+struct HomeRecentlyPlayed: View {
+    let tracks: [Track]
+
+    var body: some View {
+        if !tracks.isEmpty {
+            let cards = tracks.prefix(12).map(Card.init(song:))
+            SectionHeader(title: "Recently Played", more: .history, compact: true)
+            ScrollView(.horizontal) {
+                LazyHStack(alignment: .top, spacing: Metrics.cardGap) {
+                    ForEach(cards.indices, id: \.self) { index in
+                        CardView(card: cards[index], width: Metrics.homeCardWidth)
+                    }
+                }
+                .scrollTargetLayout()
+            }
+            .scrollTargetBehavior(.viewAligned)
+            .scrollIndicators(.hidden)
+            .contentMargins(.horizontal, Metrics.pagePadding, for: .scrollContent)
+            .scrollClipDisabled()
+        }
     }
 }

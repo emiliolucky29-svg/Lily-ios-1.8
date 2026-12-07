@@ -11,8 +11,8 @@ struct ProxyRow: View {
     @State private var failure = ""
 
     var body: some View {
-        SettingRow(label: "Proxy", detail: failure.isEmpty ? detail : failure, detailRoom: detail, stacked: true) {
-            HStack(spacing: 12) {
+        SettingRow(label: "Proxy", detail: failure, stacked: true) {
+            HStack(spacing: 10) {
                 TextField("Proxy address", text: $text, prompt: Text(saved?.address ?? "http://host:port").foregroundStyle(theme.textDim))
                     .keyboardType(.URL)
                     .settingField()
@@ -23,21 +23,12 @@ struct ProxyRow: View {
                         Task { if await save(text) { text = "" } }
                     }
                 if saved?.address != nil {
-                    PillButton(title: "Clear", small: true) { Task { await save("") } }
+                    RowAction(title: "Clear") { Task { await save("") } }
                 }
             }
         }
         .task { saved = await Proxy.saved() }
         .onChange(of: text) { failure = "" }
-    }
-
-    private var detail: String {
-        switch (saved?.address != nil, saved?.pending ?? false) {
-        case (true, false): "Connects through this proxy."
-        case (true, true): "Connects through this proxy from Lily's next start."
-        case (false, false): "Follows the proxy set in iOS. Enter an http:// or socks5:// address to use another."
-        case (false, true): "Follows the proxy set in iOS from Lily's next start."
-        }
     }
 
     private func save(_ address: String) async -> Bool {

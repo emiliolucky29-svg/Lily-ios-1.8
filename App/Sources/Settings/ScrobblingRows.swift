@@ -7,11 +7,8 @@ struct LastFMRow: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        ScrobblingRow(
-            service: .lastFM, about: "Logs what you play to your Last.fm profile.",
-            waiting: "Allow access on the Last.fm page in your browser."
-        ) {
-            PillButton(title: "Connect", small: true) {
+        ScrobblingRow(service: .lastFM) {
+            RowAction(title: "Connect") {
                 let open = openURL
                 app.connect(.lastFM) { service in try await service.signIn { url in await open(url) } }
             }
@@ -26,20 +23,18 @@ struct ListenBrainzRow: View {
     @State private var token = ""
 
     var body: some View {
-        ScrobblingRow(
-            service: .listenBrainz,
-            about: "Logs what you play to ListenBrainz. Paste the user token from your ListenBrainz settings.",
-            waiting: "Checking the token.", stacked: true
-        ) {
+        ScrobblingRow(service: .listenBrainz, field: true) {
             SecureField("ListenBrainz user token", text: $token, prompt: Text("User token").foregroundStyle(theme.textDim))
                 .settingField()
-                .onSubmit {
-                    let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
-                    guard !token.isEmpty else { return }
-                    self.token = ""
-                    app.connect(.listenBrainz) { try await $0.signIn(token: token) }
-                }
+                .onSubmit(connect)
         }
+    }
+
+    private func connect() {
+        let token = token.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !token.isEmpty else { return }
+        self.token = ""
+        app.connect(.listenBrainz) { try await $0.signIn(token: token) }
     }
 }
 
@@ -51,12 +46,8 @@ private struct ScrobblingRow<Connect: View>: View {
     }
 
     let service: ScrobbleService
-    /// The detail while signed out.
-    let about: String
-    /// The detail while connecting.
-    let waiting: String
-    /// Whether `connect` goes beneath the label.
-    var stacked = false
+    /// Whether `connect` goes beneath the label, as a token's field does.
+    var field = false
     @ViewBuilder let connect: Connect
 
     @Environment(AppModel.self) private var app
@@ -65,11 +56,11 @@ private struct ScrobblingRow<Connect: View>: View {
 
     var body: some View {
         let connecting = app.isConnecting(service)
-        SettingRow(label: service.name, detail: detail(connecting), stacked: stacked && !connecting && phase == .signedOut) {
+        SettingRow(label: service.name, detail: detail(connecting), stacked: field && !connecting && phase == .signedOut) {
             if connecting {
-                PillButton(title: "Cancel", small: true) { app.cancelConnect(service) }
+                RowAction(title: "Cancel") { app.cancelConnect(service) }
             } else if case .connected = phase {
-                PillButton(title: "Disconnect", small: true) {
+                RowAction(title: "Disconnect") {
                     Task {
                         await service.signOut()
                         phase = .signedOut
@@ -84,9 +75,9 @@ private struct ScrobblingRow<Connect: View>: View {
     }
 
     private func detail(_ connecting: Bool) -> String {
-        if !service.isAvailable { return "Not available in this build." }
-        if connecting { return waiting }
-        if case .connected(let name) = phase { return "Scrobbling what you play as \(name)." }
-        return about
+        if !service.isAvailable { return "Not in this build." }
+        if connecting { return "Connecting…" }
+        if case .connected(let name) = phase { return "Scrobbling as \(name)" }
+        return ""
     }
 }

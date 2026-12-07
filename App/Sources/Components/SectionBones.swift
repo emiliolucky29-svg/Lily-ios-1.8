@@ -65,12 +65,55 @@ struct CarouselBones: View {
 }
 
 struct SectionTitleBone: View {
+    /// Home's shelves sit closer to one another than a page's own do to its first.
+    var compact = false
+
     var body: some View {
         Bone(width: 160, height: 22)
             .padding(.horizontal, Metrics.pagePadding)
-            .padding(.top, 28)
-            .padding(.bottom, 12)
-            .frame(minHeight: Metrics.titleHeight, alignment: .bottom)
+            .padding(.top, compact ? 22 : 28)
+            .padding(.bottom, compact ? 20 : 12)
+            .frame(minHeight: compact ? 0 : Metrics.titleHeight, alignment: .bottom)
+    }
+}
+
+/// `SearchResults`' list: rows of artwork and two lines, as Search draws them.
+struct SearchBones: View {
+    var count = 9
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ForEach(0..<count, id: \.self) { index in
+                HStack(spacing: 14) {
+                    Bone(width: 52, height: 52, radius: 6)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Bone(width: Bone.length(index), height: 12)
+                        Bone(width: Bone.length(index + 3) * 0.6, height: 10)
+                    }
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                }
+                .padding(.horizontal, Metrics.pagePadding)
+                .frame(height: 72)
+            }
+        }
+    }
+}
+
+/// `PosterRow`'s cards, taller than they are wide and showing the next past the screen's edge.
+struct PosterBones: View {
+    var body: some View {
+        HStack(spacing: Metrics.cardGap) {
+            ForEach(0..<2, id: \.self) { _ in
+                Bone(radius: Metrics.posterRadius)
+                    .aspectRatio(1 / Metrics.posterAspect, contentMode: .fit)
+                    .frame(maxWidth: .infinity)
+            }
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        // Runs off the edge; the zero minimum stops it widening the page.
+        .frame(minWidth: 0, maxWidth: .infinity, alignment: .leading)
+        .clipped()
+        .padding(.bottom, 26)
     }
 }
 

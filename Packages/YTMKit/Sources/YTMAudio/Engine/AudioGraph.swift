@@ -6,20 +6,25 @@ final class AudioGraph {
     let engine = AVAudioEngine()
     let player = AVAudioPlayerNode()
     private let mixer = AVAudioMixerNode()
-    private let varispeed = AVAudioUnitVarispeed()
-    private let sound = AVAudioUnitEffect(audioComponentDescription: SoundUnit.component)
+    private lazy var varispeed = AVAudioUnitVarispeed()
+    private lazy var sound = AVAudioUnitEffect(audioComponentDescription: SoundUnit.component)
     private(set) var playerFormat: AVAudioFormat?
     private var level: Float = 1
     private var silenced = false
     private var speed = 1.0
+    let diagnosticMode: AudioDiagnosticGraph
 
     /// Renders into `offlineFormat` on demand rather than to the device, for tests.
-    init(offlineFormat: AVAudioFormat? = nil) {
+    init(offlineFormat: AVAudioFormat? = nil, diagnosticMode: AudioDiagnosticGraph = .standard) {
+        self.diagnosticMode = diagnosticMode
         if let offlineFormat {
             try? engine.enableManualRenderingMode(.offline, format: offlineFormat, maximumFrameCount: 4_096)
         }
-        for node in [player, mixer, varispeed, sound] {
-            engine.attach(node)
+        engine.attach(player)
+        if diagnosticMode != .minimal {
+            engine.attach(mixer)
+            engine.attach(varispeed)
+            if diagnosticMode != .withoutSound { engine.attach(sound) }
         }
         connectOutput()
     }
@@ -30,18 +35,24 @@ final class AudioGraph {
         let format = AVAudioFormat(standardFormatWithSampleRate: rate > 0 ? rate : 48_000, channels: 2)
         // Plain nodes at a standard format: the engine has no reason to refuse. At 1x the varispeed stays out of the
         // path, so the sound is exactly the decoder's.
+        if diagnosticMode == .minimal {
+            _ = connect(engine.mainMixerNode, to: engine.outputNode, format: format)
+            return
+        }
+        let destination: AVAudioNode = diagnosticMode == .withoutSound ? engine.outputNode : sound
         if speed == 1 {
-            _ = connect(mixer, to: sound, format: format)
+            _ = connect(mixer, to: destination, format: format)
         } else {
             _ = connect(mixer, to: varispeed, format: format)
-            _ = connect(varispeed, to: sound, format: format)
+            _ = connect(varispeed, to: destination, format: format)
         }
-        _ = connect(sound, to: engine.outputNode, format: format)
+        if diagnosticMode != .withoutSound { _ = connect(sound, to: engine.outputNode, format: format) }
     }
 
     /// The player must be stopped, so a change of rate leaves a short gap. False if the engine refused.
     func connectPlayer(_ format: AVAudioFormat) -> Bool {
-        guard connect(player, to: mixer, format: format) else { return false }
+        let destination = diagnosticMode == .minimal ? engine.mainMixerNode : mixer
+        guard connect(player, to: destination, format: format) else { return false }
         playerFormat = format
         return true
     }
@@ -76,6 +87,8 @@ final class AudioGraph {
             try engine.start()
             return true
         } catch {
+            let failure = error as NSError
+            AudioDiagnostics.record("Engine start failed domain=\(failure.domain) code=\(failure.code)")
             return false
         }
     }
@@ -93,18 +106,24 @@ final class AudioGraph {
 
     /// Glides to the new gains; off, it glides to flat and rings out before resting.
     func setEqualiser(enabled: Bool, gains: [Float]) {
-        let gains = enabled ? EqualiserBands.clamped(gains) : EqualiserBands.Gains(repeating: 0)
+        let gains = enabled && diagnosticMode != .neutral ? EqualiserBands.clamped(gains) : EqualiserBands.Gains(repeating: 0)
         unit?.change { $0.equaliser = gains }
     }
 
     /// Balance from -1, the left side alone, to 1, the right. Each change ramps in over 50 ms.
     func setStereo(crossfeed: Bool, widen: Bool, mono: Bool, balance: Float) {
         let balance = min(max(balance, -1), 1)
-        unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
+        if diagnosticMode == .neutral {
+            unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (false, false, false, 0) }
+        } else {
+            unit?.change { ($0.crossfeed, $0.widen, $0.mono, $0.balance) = (crossfeed, widen, mono, balance) }
+        }
     }
 
     /// True if the varispeed joined or left the path, which stops the engine to reconnect it.
     func setSpeed(_ speed: Double) -> Bool {
+        // The minimal comparison is offered only at 1x; it has no temporal-processing node.
+        guard diagnosticMode != .minimal else { return false }
         let rewired = (speed == 1) != (self.speed == 1)
         self.speed = speed
         varispeed.rate = Float(speed)
@@ -113,6 +132,48 @@ final class AudioGraph {
         connectOutput()
         return true
     }
+
+    func setSpatializeStereo(_ requested: Bool) {
+        unit?.change { $0.spatialRequested = requested && diagnosticMode == .standard }
+        updateSpatialRoute()
+    }
+
+    func setSpatialCandidate(_ candidate: String) {
+        unit?.change { $0.spatialCandidate = candidate }
+    }
+
+    /// The unit builds its stage for the set when it next allocates its render resources, so the caller stops the
+    /// engine around this and starts it again; nothing is allocated or freed in the render callback.
+    func setSpatialProfile(_ profile: String) {
+        unit?.change { $0.spatialProfile = profile }
+    }
+
+    /// The same for the acoustic room, whose filters are prepared before the stage is built.
+    func setSpatialAcoustic(_ acoustic: String) {
+        unit?.change { $0.spatialAcoustic = acoustic }
+    }
+
+    /// Output types, never device names or isSpatialAudioEnabled. Unknown/USB routes are conservatively bypassed.
+    func updateSpatialRoute() {
+        #if os(iOS)
+        let session = AVAudioSession.sharedInstance()
+        let outputs = session.currentRoute.outputs
+        let eligible = !outputs.isEmpty && session.outputNumberOfChannels == 2 && outputs.allSatisfy {
+            $0.portType == .headphones || $0.portType == .bluetoothA2DP
+        }
+        unit?.change { $0.spatialRouteEligible = eligible && diagnosticMode == .standard }
+        #else
+        // Only the explicit offline graph can opt into this laboratory route on macOS.
+        unit?.change { $0.spatialRouteEligible = engine.isInManualRenderingMode && diagnosticMode == .standard }
+        #endif
+    }
+
+    var spatialDescription: String { unit?.spatialDescription ?? "spatial.state=bypassed (diagnostic graph)" }
+    var spatialProcessingLatency: TimeInterval { unit?.latency ?? 0 }
+    var spatialProcessingTail: TimeInterval { unit?.tailTime ?? 0 }
+    /// SoundUnit's one common DSP delay. Hardware latency is not included or subtracted again here.
+    var processingLatency: TimeInterval { unit?.latency ?? 0 }
+    var processingTail: TimeInterval { unit?.tailTime ?? 0 }
 
     /// For a seek or a load.
     func resetSound() {
@@ -128,16 +189,20 @@ final class AudioGraph {
     /// The host time is nil when the device gives none.
     func renderedSample() -> (sample: Int64, hostTime: UInt64?)? {
         guard let nodeTime = player.lastRenderTime, let time = player.playerTime(forNodeTime: nodeTime) else { return nil }
-        return (time.sampleTime, nodeTime.isHostTimeValid ? nodeTime.hostTime : nil)
+        // playerTime is the upstream render timeline, not the output's delayed musical arrival.
+        let delay = Int64((processingLatency * time.sampleRate * speed).rounded())
+        return (max(0, time.sampleTime - delay), nodeTime.isHostTimeValid ? nodeTime.hostTime : nil)
     }
 
     /// Always ours, as the component is registered to it.
     private var unit: SoundUnit? {
+        guard diagnosticMode != .minimal, diagnosticMode != .withoutSound else { return nil }
         guard #available(iOS 27, macOS 27, *) else { return sound.auAudioUnit as? SoundUnit }
         return sound.withAUAudioUnit { copy $0 } as? SoundUnit
     }
 
     private func applyVolume() {
-        mixer.outputVolume = silenced ? 0 : level
+        let destination = diagnosticMode == .minimal ? engine.mainMixerNode : mixer
+        destination.outputVolume = silenced ? 0 : level
     }
 }

@@ -12,13 +12,31 @@ public protocol Spreadable {
 /// taken out again.
 public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     public struct Entry: Sendable, Identifiable {
+        /// Where an entry came from, which the queue's screen keeps apart: the songs the user or the page it played
+        /// queued, and the recommendations AutoPlay adds to carry on.
+        public enum Origin: Sendable {
+            /// The album, playlist or radio the user started, or the rest of it still arriving.
+            case context
+            /// A song the user added to the queue or chose to play next.
+            case manual
+            /// A Smart Shuffle pick, mixed in among the user's own songs.
+            case recommended
+            /// A song AutoPlay queued, to play once the queue's own have.
+            case autoplay
+        }
+
         /// Unique within the queue: a row's identity across edits, as the same item may sit in several entries.
         public let id: Int
         public fileprivate(set) var item: Element
-        public fileprivate(set) var isRecommended = false
+        public fileprivate(set) var origin: Origin
         /// The entry's place in the order shuffling replaced; nil for entries added while shuffled, which
         /// unshuffling keeps behind the entry they followed.
         fileprivate var rank: Int?
+
+        public var isRecommended: Bool { origin == .recommended }
+        public var isAutoplay: Bool { origin == .autoplay }
+        /// Queued by the user or by the page played, rather than recommended by Smart Shuffle or AutoPlay.
+        public var isExplicit: Bool { origin == .context || origin == .manual }
     }
 
     public private(set) var entries: [Entry] = []
@@ -165,9 +183,9 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         unshuffledCount = nil
     }
 
-    private mutating func entry(_ item: Element, recommended: Bool = false) -> Entry {
+    private mutating func entry(_ item: Element, origin: Entry.Origin = .context) -> Entry {
         defer { nextId &+= 1 }
-        return Entry(id: nextId, item: item, isRecommended: recommended)
+        return Entry(id: nextId, item: item, origin: origin)
     }
 
     // MARK: Moving through the queue
@@ -213,28 +231,49 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     /// Inserts right after the current entry, or at the end of an empty queue, where it becomes current.
     public mutating func playNext(_ item: Element) {
         let at = currentIndex.map { $0 + 1 } ?? entries.count
-        entries.insert(entry(item), at: at)
+        entries.insert(entry(item, origin: .manual), at: at)
         revision += 1
         if currentIndex == nil { currentIndex = at }
     }
 
     /// Adds to the end; the first one added to an empty queue becomes current.
-    public mutating func append(contentsOf items: some Sequence<Element>) {
+    public mutating func append(contentsOf items: some Sequence<Element>, origin: Entry.Origin = .manual) {
         let start = entries.count
-        for item in items { entries.append(entry(item)) }
+        for item in items { entries.append(entry(item, origin: origin)) }
         guard entries.count > start else { return }
         revision += 1
         if currentIndex == nil { currentIndex = start }
     }
 
+    /// Adds after the songs the user and the page queued, before AutoPlay's, so a song added to the queue plays
+    /// before the recommendations already fetched. While shuffled, it mixes in among those still to play instead.
+    public mutating func appendExplicit(_ items: some Sequence<Element>, origin: Entry.Origin = .manual) {
+        guard unshuffledCount == nil else { return extend(items, origin: origin) }
+        var added: [Entry] = []
+        for item in items { added.append(entry(item, origin: origin)) }
+        guard !added.isEmpty else { return }
+        defer { revision += 1 }
+        guard let current = currentIndex else {
+            entries.append(contentsOf: added)
+            currentIndex = 0
+            return
+        }
+        entries.insert(contentsOf: added, at: firstAutoplay(after: current) ?? entries.count)
+    }
+
+    /// The first entry after `index` that AutoPlay added, where the queue's own songs give way to its recommendations.
+    private func firstAutoplay(after index: Int) -> Int? {
+        entries[(index + 1)...].firstIndex { $0.origin == .autoplay }
+    }
+
     /// While shuffled, the items go in at random among the entries still to play, and go last should shuffle be
     /// turned off; otherwise they are appended.
-    public mutating func extend(_ items: some Sequence<Element>) {
-        guard var ranked = unshuffledCount else { return append(contentsOf: items) }
+    public mutating func extend(_ items: some Sequence<Element>, origin: Entry.Origin = .context) {
+        guard var ranked = unshuffledCount else { return append(contentsOf: items, origin: origin) }
         var added: [Entry] = []
         added.reserveCapacity(items.underestimatedCount)
         for item in items {
-            var new = entry(item)
+            var new = entry(item, origin: origin)
             new.rank = ranked
             ranked += 1
             added.append(new)
@@ -299,14 +338,14 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
     /// Marks the entries at `indices` as Smart Shuffle's, as restored from a saved queue.
     public mutating func markRecommended(_ indices: some Sequence<Int>) {
         for index in indices where entries.indices.contains(index) {
-            entries[index].isRecommended = true
+            entries[index].origin = .recommended
         }
     }
 
     /// Puts a recommendation at `index`, which must be after the current entry.
     public mutating func insertRecommended(_ item: Element, at index: Int) {
         guard let current = currentIndex, index > current, index <= entries.count else { return }
-        entries.insert(entry(item, recommended: true), at: index)
+        entries.insert(entry(item, origin: .recommended), at: index)
         revision += 1
     }
 
@@ -372,12 +411,14 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         return true
     }
 
-    /// Moves the entries at `indices` to right after the current entry, which never moves.
+    /// Moves the entries at `indices` to right after the current entry, which never moves. They become the user's
+    /// own, so a recommendation played next reads as part of the queue rather than of AutoPlay's list.
     @discardableResult
     public mutating func playNextMany(_ indices: some Sequence<Int>) -> Bool {
         guard let current = currentIndex else { return false }
         let valid = entries.indices
         let picked = IndexSet(indices.lazy.filter { $0 != current && valid.contains($0) })
+        for index in picked where !entries[index].isExplicit { entries[index].origin = .manual }
         return move(fromOffsets: picked, toOffset: current + 1)
     }
 
@@ -396,6 +437,21 @@ public struct Queue<Element: Hashable & Sendable & Spreadable>: Sendable {
         guard let current = currentIndex, current + 1 < entries.count else { return }
         entries.removeSubrange((current + 1)...)
         revision += 1
+    }
+
+    /// Removes the songs the user or the page played queued that are still to play, keeping the ones already played
+    /// and AutoPlay's, which carry on when those run out. Returns whether any was removed.
+    @discardableResult
+    public mutating func clearExplicit() -> Bool {
+        guard let current = currentIndex else { return false }
+        return remove(keeping: current) { index, entry in index > current && entry.isExplicit }
+    }
+
+    /// Removes AutoPlay's songs still to play, should AutoPlay be turned off. Returns whether any was.
+    @discardableResult
+    public mutating func removeAutoplay() -> Bool {
+        guard let current = currentIndex else { return false }
+        return remove(keeping: current) { index, entry in index > current && entry.isAutoplay }
     }
 }
 

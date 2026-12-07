@@ -58,7 +58,6 @@ private struct SkeletonPulse: ViewModifier {
 struct PageSkeleton: View {
     let route: Route
 
-    @Environment(AppModel.self) private var app
     @Environment(\.horizontalSizeClass) private var sizeClass
     @State private var isWide = false
 
@@ -107,8 +106,11 @@ struct PageSkeleton: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 switch route {
-                case .album, .playlist, .history, .librarySongs:
+                case .album, .playlist, .librarySongs:
                     HeaderBones(art: true)
+                    tracks
+                case .history, .downloads:
+                    CompactHeaderBones()
                     tracks
                 case .artist:
                     BannerBones()
@@ -120,19 +122,15 @@ struct PageSkeleton: View {
                     // Grids: a discography, most often, or new releases.
                     HeaderBones(art: false, label: false)
                     GridBones()
-                case .library, .downloads:
-                    SectionBones(layouts: [.grid])
+                case .library:
+                    LibraryBones()
                 case .explore:
                     SectionBones(layouts: [.chips, .chips])
                 case .moodsAndGenres:
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.chips])
-                case .search(_, nil):
-                    SectionBones(layouts: [nil])
-                case .search(_, .songs?), .search(_, .videos?):
-                    tracks
                 case .search:
-                    GridBones()
+                    SearchBones()
                 case .genre:
                     HeaderBones(art: false)
                     SectionBones(layouts: [.carousel, .carousel])
@@ -140,18 +138,18 @@ struct PageSkeleton: View {
                     HeaderBones(art: false, label: false)
                     SectionBones(layouts: [.carousel, .carousel])
                 case .home:
-                    Bone(width: 220, height: 28)
-                        .padding(.horizontal, Metrics.pagePadding)
-                        .frame(height: Metrics.greetingHeight, alignment: .bottom)
-                    if app.isSignedIn {
-                        SectionBones(layouts: YTMusic.homeShelves.map(\.layout))
-                    } else {
-                        // The charts, as `publicHome` orders them: Trending, New releases, Top artists, genres.
-                        SectionBones(layouts: [nil, .carousel])
-                        SectionTitleBone()
-                        CarouselBones(round: true)
-                        SectionBones(layouts: [.chips])
+                    // Its title and account button, then the two shelves Home shows.
+                    HStack {
+                        Bone(width: 220, height: 34)
+                        Spacer()
+                        AccountButton(edge: 44, size: 32)
                     }
+                    .padding(.horizontal, Metrics.pagePadding)
+                    .frame(height: Metrics.greetingHeight)
+                    SectionTitleBone(compact: true)
+                    PosterBones()
+                    SectionTitleBone(compact: true)
+                    CarouselBones()
                 }
             }
         }
@@ -230,5 +228,41 @@ private struct ActionBones: View {
         }
         .padding(.horizontal, Metrics.pagePadding)
         .frame(height: Metrics.actionsHeight)
+    }
+}
+
+/// History's and Downloads': one line and its two round actions, with no art above them.
+private struct CompactHeaderBones: View {
+    var body: some View {
+        HStack(spacing: 14) {
+            VStack(alignment: .leading, spacing: 6) {
+                Bone(width: 90, height: 10)
+                Bone(width: 140, height: 12)
+            }
+            Spacer(minLength: 12)
+            Bone(width: 48, height: 48, radius: 24)
+            Bone(width: 48, height: 48, radius: 24)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.vertical, 12)
+        .frame(minHeight: 56)
+    }
+}
+
+/// Library's own head: its title, the kinds it lists and its two shortcuts.
+private struct LibraryBones: View {
+    var body: some View {
+        VStack(alignment: .leading, spacing: 18) {
+            Bone(width: 150, height: 32)
+            HStack(spacing: 8) {
+                ForEach(0..<4, id: \.self) { index in
+                    Bone(width: index == 0 ? 70 : 88, height: 34, radius: 17)
+                }
+            }
+            Bone(height: 104, radius: 12)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .padding(.bottom, 16)
+        SectionBones(layouts: [.grid])
     }
 }

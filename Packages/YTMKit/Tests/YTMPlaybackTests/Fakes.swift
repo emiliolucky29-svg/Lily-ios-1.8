@@ -220,6 +220,10 @@ final class FakeMusic: MusicService {
     var normalise: Float? = 1
     var crossfeed = false
     var widen = false
+    var spatializeStereo = false
+    var spatialCandidate = "externalizedStereo"
+    var spatialProfile = "d1"
+    var spatialAcoustic = "measured+full"
     var mono = false
     var balance: Float = 0
     var pauseOnUnplug = true

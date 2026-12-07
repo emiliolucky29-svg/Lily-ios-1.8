@@ -63,15 +63,20 @@ enum CardSubtitles: Sendable {
 
 enum AlbumType: Sendable {
     case album, ep, single, audiobook, show
+    /// A release YouTube labels as played live, or as a compilation of an artist's earlier releases.
+    case live, compilation, soundtrack
 
     /// From YouTube's English label; nil for any other text.
     init?(label: String) {
         switch label.trimmingCharacters(in: .whitespaces).lowercased() {
         case "album", "albums": self = .album
-        case "ep": self = .ep
+        case "ep", "eps": self = .ep
         case "single", "singles": self = .single
         case "audiobook": self = .audiobook
         case "show": self = .show
+        case "live", "live album", "live albums": self = .live
+        case "compilation", "compilations": self = .compilation
+        case "soundtrack", "soundtracks", "original soundtrack": self = .soundtrack
         default: return nil
         }
     }
@@ -83,6 +88,9 @@ enum AlbumType: Sendable {
         case .single: "Single"
         case .audiobook: "Audiobook"
         case .show: "Podcast"
+        case .live: "Live album"
+        case .compilation: "Compilation"
+        case .soundtrack: "Soundtrack"
         }
     }
 }

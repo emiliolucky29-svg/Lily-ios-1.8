@@ -1,7 +1,7 @@
 import Foundation
 
 extension YTMusic {
-    /// The full discography is asked alongside the page, and stands in for the page's own releases when it has more.
+    /// The full discography is asked alongside the page, and adds to the page's own shelves when it has more.
     func artistPage(_ id: String) async throws -> Page {
         async let page = fetchArtist(id)
         async let discography = try? releases(of: id)
@@ -18,8 +18,8 @@ extension YTMusic {
             all = await realDiscography
         }
         try Task.checkCancellation()
-        if let all, all.count > artist.releases.count {
-            artist.releases = all
+        if let all, all.count > artist.releaseCount {
+            artist.add(all)
         }
         return artist.page
     }
@@ -55,9 +55,24 @@ extension YTMusic {
     private static let newestFirst = "ggMIegYQARoCAQI%3D"
 }
 
+/// Which of an artist page's sections a release belongs in, from the shelf YouTube lists it on and, failing
+/// that, from the label the tile itself carries.
+enum ArtistCategory: Equatable, Sendable {
+    case album, single, liveAlbum, compilation, appearsOn
+
+    init(_ type: AlbumType) {
+        switch type {
+        case .single, .ep: self = .single
+        case .live: self = .liveAlbum
+        case .compilation: self = .compilation
+        case .album, .audiobook, .show, .soundtrack: self = .album
+        }
+    }
+}
+
 struct ArtistRelease {
     var card: Card
-    var type: AlbumType
+    var category: ArtistCategory
 }
 
 struct ArtistDetails {
@@ -66,23 +81,77 @@ struct ArtistDetails {
     var header: PageHeader
     var songs: [Track] = []
     var songsMore: Route?
+    /// Music videos, which are played as songs and drawn wide.
+    var videos: [Card] = []
+    var videosMore: Route?
     var releases: [ArtistRelease] = []
     var albumsMore: Route?
     var singlesMore: Route?
     var playlists: [Card] = []
     var related: [Card] = []
 
+    /// The albums and singles the page itself lists, whose count the whole discography has to beat to stand in.
+    var releaseCount: Int {
+        releases.filter { $0.category == .album || $0.category == .single }.count
+    }
+
+    /// The discography's releases, after the page's own and never a second time, so the page keeps its own order
+    /// and only the releases it leaves out are added.
+    mutating func add(_ full: [ArtistRelease]) {
+        var seen = Set(releases.map(\.card.id))
+        for release in full where seen.insert(release.card.id).inserted {
+            releases.append(release)
+        }
+    }
+
+    private func cards(_ category: ArtistCategory) -> [Card] {
+        releases.filter { $0.category == category }.map(\.card)
+    }
+
+    /// The sections the references show, in their order, and only those YouTube has content for.
     var page: Page {
-        let singles = releases.filter { $0.type == .single || $0.type == .ep }.map(\.card)
-        let albums = releases.filter { $0.type != .single && $0.type != .ep }.map(\.card)
-        let sections = [
-            Section.tracks("Songs", songs, mode: .section, more: songsMore),
-            .cards("Albums", albums, layout: .carousel, more: albumsMore),
-            .cards("Singles & EPs", singles, layout: .carousel, more: singlesMore),
-            .cards("Featured on", playlists, layout: .carousel),
-            .cards("Fans might also like", related, layout: .carousel),
+        let sections: [Section?] = [
+            Section.tracks("Top Songs", songs, mode: .section, more: songsMore),
+            Section.cards("Albums", cards(.album), layout: .carousel, more: albumsMore),
+            Section.cards("Singles & EPs", cards(.single), layout: .carousel, more: singlesMore),
+            Section.cards("Music Videos", videos, layout: .carousel, more: videosMore),
+            Section.cards("Playlists", playlists, layout: .carousel),
+            Section.cards("Live Albums", cards(.liveAlbum), layout: .carousel),
+            Section.cards("Compilations", cards(.compilation), layout: .carousel),
+            Section.cards("Appears On", cards(.appearsOn), layout: .carousel),
+            Section.cards("Similar Artists", related, layout: .carousel),
         ]
         return Page(header: header, sections: sections.compactMap(\.self))
+    }
+}
+
+/// The shelves an artist's page names, which sort each carousel's items into the page's own sections.
+private enum ArtistShelf: Equatable {
+    case songs, albums, singles, liveAlbums, compilations, appearsOn, videos, playlists, related
+
+    init?(_ title: String) {
+        let title = title.lowercased()
+        if title.contains("song") {
+            self = .songs
+        } else if title.contains("single") || title.contains(" ep") || title.hasSuffix("ep") || title.hasPrefix("ep") || title.contains(" eps") {
+            self = .singles
+        } else if title.contains("live") {
+            self = .liveAlbums
+        } else if title.contains("compilation") {
+            self = .compilations
+        } else if title.contains("appear") || title.contains("featured on") {
+            self = .appearsOn
+        } else if title.contains("video") {
+            self = .videos
+        } else if title.contains("playlist") {
+            self = .playlists
+        } else if title.contains("like") || title.contains("similar") {
+            self = .related
+        } else if title.contains("album") {
+            self = .albums
+        } else {
+            return nil
+        }
     }
 }
 
@@ -119,7 +188,10 @@ extension Renderers {
         for wrapped in sectionList(in: response)["contents"].array {
             let list = wrapped["musicShelfRenderer"]
             if list.exists {
-                artist.songs += tracks(list["contents"].array, context: context)
+                for track in tracks(list["contents"].array, context: context) {
+                    // A video in the songs list keeps the page's own order, but in a section of its own.
+                    if track.isVideo { artist.videos.append(Card(song: track)) } else { artist.songs.append(track) }
+                }
                 if artist.songsMore == nil, case .playlist(let playlist)? = route(list["bottomEndpoint"]) {
                     artist.songsMore = .playlist(playlist)
                     artist.header.shufflePlaylistId = playlist
@@ -131,39 +203,51 @@ extension Renderers {
             // The untitled shelf holds the artist's own channel, not a page the app opens.
             guard let title = shelfHeader["title"].text, !title.isEmpty else { continue }
             let more = route(shelfHeader["moreContentButton", "buttonRenderer", "navigationEndpoint"])
-            context.albumType = AlbumType(label: title) ?? (title.contains("Single") ? .single : .album)
+            let shelf = ArtistShelf(title)
+            context.albumType = AlbumType(label: title) ?? (shelf == .singles ? .single : .album)
             for item in carousel["contents"].array {
                 switch Renderers.item(item, context: context) {
                 case .track(let track)?:
-                    artist.songs.append(track)
+                    // A carousel of rows is a music video's, which the page lists after its songs.
+                    if shelf == .songs, !track.isVideo {
+                        artist.songs.append(track)
+                    } else {
+                        artist.videos.append(Card(song: track))
+                    }
                 case .card(let card)?:
                     switch card.kind {
                     case .album:
                         let type = releaseType(item["musicTwoRowItemRenderer"]) ?? context.albumType
-                        artist.releases.append(ArtistRelease(card: card, type: type))
-                        if context.albumType == .single || context.albumType == .ep {
-                            artist.singlesMore = artist.singlesMore ?? more
-                        } else {
-                            artist.albumsMore = artist.albumsMore ?? more
-                        }
+                        let category = shelf == .appearsOn ? .appearsOn : ArtistCategory(type)
+                        artist.releases.append(ArtistRelease(card: card, category: category))
+                        if shelf == .albums { artist.albumsMore = artist.albumsMore ?? more }
+                        if shelf == .singles { artist.singlesMore = artist.singlesMore ?? more }
                     case .song:
-                        // Music videos follow the top songs in one list.
-                        if let track = card.track { artist.songs.append(track) }
-                    case .playlist: artist.playlists.append(card)
-                    case .artist: artist.related.append(card)
-                    case .genre: break
+                        if shelf == .songs, card.track?.isVideo != true, let track = card.track {
+                            artist.songs.append(track)
+                        } else {
+                            artist.videos.append(card)
+                        }
+                    case .playlist:
+                        artist.playlists.append(card)
+                    case .artist:
+                        artist.related.append(card)
+                    case .genre:
+                        break
                     }
                 case nil:
                     break
                 }
             }
+            if shelf == .videos { artist.videosMore = artist.videosMore ?? more }
         }
         return artist
     }
 
     static func release(_ wrapped: JSON, context: ItemContext) -> ArtistRelease? {
         guard case .card(let card)? = item(wrapped, context: context), card.kind == .album else { return nil }
-        return ArtistRelease(card: card, type: releaseType(wrapped["musicTwoRowItemRenderer"]) ?? context.albumType)
+        let type = releaseType(wrapped["musicTwoRowItemRenderer"]) ?? context.albumType
+        return ArtistRelease(card: card, category: ArtistCategory(type))
     }
 
     private static func releaseType(_ tile: JSON) -> AlbumType? {

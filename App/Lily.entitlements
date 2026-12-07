@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<!-- Apple: "An entitlement that enables your app to use the personalized spatial audio profile", for
+	     AVAudioEngine, AUSpatialMixer and PHASE, iOS 18 and later. It is added by enabling the Spatial Audio
+	     Profile capability in Xcode; an unsigned build embeds no entitlements at all, and a profile that doesn't
+	     authorise it can't be signed with it. com.apple.developer.coremotion.head-pose is deliberately not here:
+	     Lily never reads the head's pose itself, and iOS head-tracked spatialisation doesn't need it. -->
+	<key>com.apple.developer.spatial-audio.profile-access</key>
+	<true/>
+</dict>
+</plist>

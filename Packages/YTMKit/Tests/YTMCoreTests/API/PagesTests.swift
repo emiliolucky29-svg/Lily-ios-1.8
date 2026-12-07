@@ -247,19 +247,41 @@ private let artist = #"""
         #expect(header.subtitle == "5.5M subscribers")
         #expect(header.radioId == "RDEMradio" && header.shufflePlaylistId == "OLAKtop")
         #expect(header.thumbnail == "https://lh3.googleusercontent.com/b=w1440-h600", "the widest banner, as is")
-        #expect(page.sections.map(\.title) == ["Songs", "Albums", "Singles & EPs", "Fans might also like"])
+        #expect(page.sections.map(\.title) == ["Top Songs", "Albums", "Singles & EPs", "Music Videos", "Similar Artists"])
         guard case .tracks(let songs) = page.sections[0], case .cards(let albums) = page.sections[1],
               case .cards(let singles) = page.sections[2]
         else {
             Issue.record("expected songs then releases")
             return
         }
-        #expect(songs.more == .playlist("OLAKtop") && songs.tracks.map(\.id) == ["creep", "XFk"], "the videos follow the top songs")
-        #expect(songs.tracks.map(\.isVideo) == [false, true])
+        #expect(songs.more == .playlist("OLAKtop") && songs.tracks.map(\.id) == ["creep"], "a video has a shelf of its own")
         #expect(albums.cards.map(\.title) == ["I Might Be Wrong"], "a tile's own label beats its shelf's")
         #expect(singles.cards.map(\.subtitle) == ["Single • Radiohead • 2019"])
         #expect(singles.more == .browse(id: "MPADUCr", params: "SINGLES"))
+        #expect(details.videos.map(\.title) == ["Creep"] && details.videos[0].track?.isVideo == true)
+        #expect(details.related.map(\.title) == ["Nirvana"])
         #expect(header.subscribed == nil && header.channelId == nil)
+    }
+
+    @Test func sortsReleasesByTheShelfYouTubeNames() throws {
+        let response = try json(#"""
+        {"header":{"musicImmersiveHeaderRenderer":{"title":{"runs":[{"text":"Someone"}]}}},
+         "contents":{"singleColumnBrowseResultsRenderer":{"tabs":[{"tabRenderer":{"content":{"sectionListRenderer":{"contents":[
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Live albums"}]}}},
+            "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Live at Wembley"}]},"subtitle":{"runs":[{"text":"2022"}]},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_live","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Compilations"}]}}},
+            "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"Greatest Hits"}]},"subtitle":{"runs":[{"text":"2019"}]},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_hits","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}},
+          {"musicCarouselShelfRenderer":{"header":{"musicCarouselShelfBasicHeaderRenderer":{"title":{"runs":[{"text":"Featured on"}]}}},
+            "contents":[{"musicTwoRowItemRenderer":{"title":{"runs":[{"text":"A Collaboration"}]},
+              "subtitle":{"runs":[{"text":"Album"},{"text":" • "},{"text":"Someone Else"},{"text":" • "},{"text":"2020"}]},
+              "navigationEndpoint":{"browseEndpoint":{"browseId":"MPREb_collab","browseEndpointContextSupportedConfigs":{"browseEndpointContextMusicConfig":{"pageType":"MUSIC_PAGE_TYPE_ALBUM"}}}}}}]}}
+         ]}}}}]}}}
+        """#)
+        let details = try Renderers.artist(response, id: "UCsomeone", signedIn: false)
+        #expect(details.page.sections.map(\.title) == ["Live Albums", "Compilations", "Appears On"])
+        #expect(details.releases.map(\.category) == [.liveAlbum, .compilation, .appearsOn], "a shelf's name wins over a tile's label")
     }
 
     @Test func readsTheSubscriptionOnlyWhenServedSignedIn() throws {

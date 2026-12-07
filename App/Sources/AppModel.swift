@@ -15,7 +15,7 @@ enum AppSheet: Identifiable, Hashable {
 }
 
 enum AppTab: Hashable, CaseIterable {
-    case home, explore, library, history, search
+    case home, library, search
 }
 
 @Observable
@@ -48,6 +48,8 @@ final class AppModel {
     let audio: AudioPlayer
     let settings: SettingsStore
     let history: LocalHistory
+    /// The diagnostics test's own state, kept with the app rather than a page, so closing its sheet loses nothing.
+    @ObservationIgnored let diagnostics = AudioDiagnosticSession()
 
     var tab: AppTab = .home
     var sheet: AppSheet? {
@@ -62,6 +64,8 @@ final class AppModel {
     var nowPlayingPicker: Track?
     /// The keyboard is up, so the mini player steps aside rather than ride above it.
     var isSearching = false
+    /// What Search's field in the tab bar holds; the bar owns it, so it is kept here.
+    var searchQuery = ""
 
     /// A stored sign-in cookie counts, so pages load without waiting for YouTube to confirm it.
     private(set) var isSignedIn = false
@@ -87,9 +91,7 @@ final class AppModel {
     private(set) var hasUpdate = false
 
     @ObservationIgnored private let home = TabNavigation()
-    @ObservationIgnored private let explore = TabNavigation()
     @ObservationIgnored private let library = TabNavigation()
-    @ObservationIgnored private let played = TabNavigation()
     @ObservationIgnored private let search = TabNavigation()
     @ObservationIgnored var pageCache: [Route: CachedPage] = [:]
     /// Shared by every screen asking for the same route.
@@ -216,7 +218,8 @@ final class AppModel {
         } else {
             colours = await ArtworkColours.of(url: url, pixelEdge: ImagePipeline.smallEdge)
         }
-        guard let colours, !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return }
+        // A failed download must not leave the previous song's colours behind.
         artwork = colours
     }
 
@@ -373,16 +376,16 @@ final class AppModel {
     func navigation(for tab: AppTab) -> TabNavigation {
         switch tab {
         case .home: home
-        case .explore: explore
         case .library: library
-        case .history: played
         case .search: search
         }
     }
 
-    /// Pushes `route` on the tab in view, closing whatever is presented.
+    /// Pushes `route` on the tab in view, closing whatever is presented, and the search field, which belongs to the
+    /// screens it leaves.
     func open(_ route: Route) {
         sheet = nil
+        isSearching = false
         let stack = navigation(for: tab)
         // Already on top: pushing again would only stack a copy.
         guard stack.routes.last != route else { return }

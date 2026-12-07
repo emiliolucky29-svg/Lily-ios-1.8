@@ -17,7 +17,16 @@ let package = Package(
         // Foundation and Apple frameworks only.
         .target(name: "YTMCore", swiftSettings: strict),
         // Knows nothing of YouTube.
-        .target(name: "YTMAudio", swiftSettings: strict),
+        .target(name: "YTMAudio", resources: [
+            .copy("Spatial/Portable/Resources/sadie-d1-brir.bin"),
+            .copy("Spatial/Portable/Resources/sadie-d1-brir.json"),
+            .copy("Spatial/Portable/Resources/sadie-d2-brir.bin"),
+            .copy("Spatial/Portable/Resources/sadie-d2-brir.json"),
+            .copy("Spatial/Portable/Resources/iosr-brir.bin"),
+            .copy("Spatial/Portable/Resources/iosr-brir.json"),
+            .copy("Spatial/Portable/Resources/tonality.bin"),
+            .copy("Spatial/Portable/Resources/tonality.json"),
+        ], swiftSettings: strict),
         .target(name: "YTMPlayback", dependencies: ["YTMCore", "YTMAudio"], swiftSettings: strict),
         // A macOS command line check that talks to YouTube for real.
         .executableTarget(name: "ytmcheck", dependencies: ["YTMCore", "YTMAudio"], swiftSettings: strict),

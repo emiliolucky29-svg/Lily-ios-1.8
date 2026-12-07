@@ -1,0 +1,7 @@
+"spatial.title" = "Spatialize stereo";
+"spatial.description" = "Lily’s own fixed binaural soundstage, without head tracking. Separate from iOS Spatial Audio.";
+"spatial.enabled" = "Requested for stereo headphones; bypassed on other routes or with Mono. Crossfeed and Wide stereo preferences are preserved. Turn Spatial Audio Off in Control Center to avoid processing twice.";
+"spatial.mono" = "Mono takes precedence: Lily’s spatial effect is bypassed.";
+"spatial.probe" = "Test R7 measured BRIR PCM";
+"spatial.running" = "Rendering…";
+"spatial.share" = "Share R7 PCM report";

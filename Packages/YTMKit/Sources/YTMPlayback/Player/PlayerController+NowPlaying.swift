@@ -93,7 +93,16 @@ extension PlayerController {
         }
         lyrics = .loading
         let music = music
+        let files = lyricsFiles
         lyricsLoad = Task { [weak self] in
+            // A downloaded song's words are on the phone, so they read with no connection at all, word by word as
+            // they do online. Only a song without any kept is asked for.
+            if let kept = await files.lyrics(for: id) {
+                guard let self, !Task.isCancelled, lyricsFor == id else { return }
+                remember(kept, for: id)
+                lyrics = .loaded(kept)
+                return
+            }
             let result = await Result { try await music.lyrics(for: current) }
             guard let self else { return }
             // Kept even when the song has changed meanwhile, for when it plays again.
@@ -117,7 +126,14 @@ extension PlayerController {
         let id = song.id
         guard id != current?.id, lyricsCache[id] == nil, lyricsAhead.insert(id).inserted else { return }
         let music = music
+        let files = lyricsFiles
         Task { [weak self] in
+            // A downloaded song's words are read off the phone, so the next song's are up as it starts, offline too.
+            if let kept = await files.lyrics(for: id) {
+                self?.lyricsAhead.remove(id)
+                self?.remember(kept, for: id)
+                return
+            }
             // Not `try?`, which would fold a song without lyrics into a failure.
             let result = await Result { try await music.lyrics(for: song) }
             self?.lyricsAhead.remove(id)

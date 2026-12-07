@@ -6,34 +6,52 @@ struct SoundSettings: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        SettingRow(
-            label: "Normalise volume", detail: Self.normaliseDetail(settings.value.normalise), detailRoom: Self.normaliseDetail(.off),
-            stacked: true
-        ) {
-            ChoicePills(choices: [(Normalise.off, "Off"), (.quiet, "Quiet"), (.normal, "Normal")], selection: $settings.value.normalise)
+        SettingsGroup(title: "Level", footer: "Turns quiet songs up and loud ones down, as a record does.") {
+            SettingsPicker(label: "Normalise", choices: Self.normalise, selection: $settings.value.normalise)
         }
-        SettingRow(label: "Equaliser", detail: EqualiserScreen.summary(settings.value)) {
-            NavigationLink(value: SettingsPage.equaliser) {
-                PillLabel(title: "Adjust", small: true)
-            }
-            .buttonStyle(PressScale(scale: 0.96))
+        SettingsGroup(title: "Equaliser") {
+            SettingsLink(label: "Preset", value: EqualiserScreen.summary(settings.value), page: SettingsPage.equaliser)
         }
-        ToggleRow(
-            label: "Crossfeed",
-            detail: "For headphones: blends a little of each side into the other, as speakers do.",
-            isOn: $settings.value.crossfeed
-        )
-        ToggleRow(
-            label: "Wide stereo", detail: "Spreads the sound further out to each side, keeping the bass centred.",
-            isOn: $settings.value.widen
-        )
-        ToggleRow(label: "Mono", detail: "Both sides in each ear, for listening with one earbud.", isOn: $settings.value.mono)
-        let balance = Self.balanceDetail(settings.value.balance)
-        SettingRow(label: "Balance", detail: balance) {
-            BarSlider(value: Double(settings.value.balance + 1) / 2, valueText: balance, changed: setBalance, committed: setBalance)
-                .frame(width: 160)
+        SettingsGroup(title: "Headphones") {
+            ToggleRow(label: "Crossfeed", isOn: $settings.value.crossfeed)
+                .disabled(settings.value.spatializeStereo)
+            ToggleRow(label: "Wide stereo", isOn: $settings.value.widen)
+                .disabled(settings.value.spatializeStereo)
+            ToggleRow(
+                label: String(localized: "spatial.title", table: "Spatial"), detail: spatialDetail, isOn: $settings.value.spatializeStereo
+            )
+            ToggleRow(
+                label: "Mono",
+                detail: settings.value.mono && settings.value.spatializeStereo
+                    ? String(localized: "spatial.mono", table: "Spatial") : "",
+                isOn: $settings.value.mono
+            )
+            // Its own line, its slider under the name, as the name says where it stands.
+            SettingRow(label: "Balance", detail: balance, stacked: true) {
+                BarSlider(
+                    value: Double(settings.value.balance + 1) / 2, valueText: balance,
+                    changed: setBalance, committed: setBalance
+                )
                 .accessibilityLabel("Balance")
+            }
         }
+    }
+
+    private static let normalise: [(value: Normalise, title: String)] = [
+        (value: .off, title: "Off"),
+        (value: .quiet, title: "Quiet"),
+        (value: .normal, title: "Normal"),
+    ]
+
+    private var balance: String {
+        Self.balanceDetail(app.settings.value.balance)
+    }
+
+    /// The requested preference, not a claim that the renderer is active on this route.
+    private var spatialDetail: String {
+        app.settings.value.spatializeStereo
+            ? String(localized: "spatial.enabled", table: "Spatial")
+            : String(localized: "spatial.description", table: "Spatial")
     }
 
     /// Whole percents, snapping to centre near the middle. A drag reports every move, most within the same
@@ -48,13 +66,5 @@ struct SoundSettings: View {
     private static func balanceDetail(_ balance: Float) -> String {
         guard balance != 0 else { return "Centre" }
         return "\(balance < 0 ? "Left" : "Right") \(Int((abs(balance) * 100).rounded()))%"
-    }
-
-    private static func normaliseDetail(_ normalise: Normalise) -> String {
-        switch normalise {
-        case .off: "Plays every track as it was mastered, leaving loud ones loud and quiet ones quiet."
-        case .quiet: "Plays every track at a similar loudness, a little quieter than Normal."
-        case .normal: "Plays every track at a similar loudness, turning quiet ones up and loud ones down."
-        }
     }
 }

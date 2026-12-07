@@ -4,6 +4,8 @@ import CoreGraphics
 nonisolated enum Metrics {
     /// A 393 pt screen can't spare the desktop's 24 on both sides.
     static let pagePadding: CGFloat = 16
+    /// The corner of a grouped card, as iOS rounds one: Settings' groups and Library's lists.
+    static let cardRadius: CGFloat = 26
     /// Space under a page's last row, clear of the tab bar's edge.
     static let pageBottom: CGFloat = 24
 
@@ -16,7 +18,7 @@ nonisolated enum Metrics {
     static let rowDuration: CGFloat = 44
 
     static let titleHeight: CGFloat = 68
-    static let greetingHeight: CGFloat = 48
+    static let greetingHeight: CGFloat = 64
     static let columnsHeight: CGFloat = 44
 
     // On a phone there is no hover background, so the artwork takes the card's whole width and the gap spaces them.
@@ -24,6 +26,17 @@ nonisolated enum Metrics {
     static let cardWidth: CGFloat = 156
     static let cardGap: CGFloat = 12
     static let cardArtRadius: CGFloat = 6
+
+    /// Home's lead shelf: tall, artwork-led posters with a glimpse of the next one at the screen's edge.
+    static let posterAspect: CGFloat = 1.28
+    static let posterRadius: CGFloat = 16
+    /// Home's Recently Played, a little narrower than the cards a page's own shelves show.
+    static let homeCardWidth: CGFloat = 148
+
+    /// Just under two thirds of the page's width, as the references set Home's posters.
+    static func posterWidth(in contentWidth: CGFloat) -> CGFloat {
+        max(0, contentWidth * 0.63)
+    }
 
     static let chipMinWidth: CGFloat = 150
     static let chipHeight: CGFloat = 96

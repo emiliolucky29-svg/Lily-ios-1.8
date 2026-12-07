@@ -11,4 +11,12 @@ Packages/YTMKit/.swiftpm/
 xcuserdata/
 *.xcuserstate
 
+# The offline spatial harness: a compiled binary and generated WAV fixtures (tens of MB). Run
+# scripts/run-spatial-harness.sh to make them again.
+build/spatial/
+
+# What scripts/build-ipa.sh publishes: the .ipa, its checksum and build-info.json. A 10 MB binary belongs on the
+# machine that built it, and the next build rewrites all three.
+artifacts/
+
 .DS_Store

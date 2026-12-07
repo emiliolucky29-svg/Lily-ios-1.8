@@ -22,9 +22,9 @@ import SwiftUI
     }
 
     /// iOS offers no call that sets the volume, so this moves a system volume view's slider; without one the bar stays
-    /// put rather than show a change.
+    /// put rather than show a change. A value that is not a number stops here: a slider given one traps.
     func set(_ value: Float) {
-        guard let slider = volumeView?.subviews.lazy.compactMap({ $0 as? UISlider }).first else { return }
+        guard value.isFinite, let slider = volumeView?.subviews.lazy.compactMap({ $0 as? UISlider }).first else { return }
         level = value
         slider.value = value
         slider.sendActions(for: .valueChanged)

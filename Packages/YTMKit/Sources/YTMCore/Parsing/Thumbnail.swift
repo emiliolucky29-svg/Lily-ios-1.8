@@ -32,6 +32,19 @@ enum Thumbnail {
         return (smallestFitting ?? largest).map { resized($0.url, edge: edge) }
     }
 
+    /// The largest as it is, for a music video whose wide frame is drawn whole rather than cropped square; sized by
+    /// the image pipeline itself, which keeps a wide photograph's shape.
+    static func wide(_ thumbnails: JSON) -> String? {
+        var largest: (width: Int, url: String)?
+        for thumbnail in thumbnails.array {
+            guard let url = thumbnail["url"].string else { continue }
+            let width = thumbnail["width"].int ?? 0
+            if width > largest?.width ?? -1 { largest = (width, url) }
+        }
+        guard let url = largest?.url else { return nil }
+        return url.hasPrefix("//") ? "https:" + url : url
+    }
+
     static func list(in renderer: JSON) -> JSON {
         let wrapper = renderer.first("thumbnailRenderer", "thumbnail")
         return wrapper.first("musicThumbnailRenderer", "croppedSquareThumbnailRenderer")["thumbnail", "thumbnails"]

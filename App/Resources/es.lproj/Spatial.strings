@@ -1,0 +1,7 @@
+"spatial.title" = "Espacializar estéreo";
+"spatial.description" = "Escena binaural fija propia de Lily, sin seguimiento de cabeza. Independiente del audio espacial de iOS.";
+"spatial.enabled" = "Solicitado para auriculares estéreo; se omite en otras rutas o con Mono. Conserva las preferencias de Crossfeed y estéreo amplio. Desactiva el audio espacial del Centro de control para evitar procesarlo dos veces.";
+"spatial.mono" = "Mono tiene prioridad: se omite el efecto espacial de Lily.";
+"spatial.probe" = "Probar PCM de BRIR medidas R7";
+"spatial.running" = "Procesando…";
+"spatial.share" = "Compartir informe PCM R7";

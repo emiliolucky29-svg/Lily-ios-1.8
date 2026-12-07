@@ -30,6 +30,7 @@ actor PlaybackEngine {
     lazy var graph = makeGraph()
     lazy var cache = AudioCache(cacheLocation)
     private let output: Output
+    var diagnosticMode = AudioDiagnosticGraph.standard
     private let cacheLocation: AudioCache.Location
     let source: any ByteSource
     let events: AsyncStream<Stamped>.Continuation
@@ -70,6 +71,8 @@ actor PlaybackEngine {
         /// The item frame of its first frame.
         let first: Int64
         let frames: Int
+        /// Frames of the item its sound moves on for each frame played: 1 but through a blended tempo.
+        var tempo: Double = 1
         /// Its first frame on the player's timeline.
         var start: Int64 = 0
     }
@@ -82,8 +85,8 @@ actor PlaybackEngine {
     }
 
     private func makeGraph() -> AudioGraph {
-        guard case .offline(let rate) = output else { return AudioGraph() }
-        return AudioGraph(offlineFormat: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2))
+        guard case .offline(let rate) = output else { return AudioGraph(diagnosticMode: diagnosticMode) }
+        return AudioGraph(offlineFormat: AVAudioFormat(standardFormatWithSampleRate: rate, channels: 2), diagnosticMode: diagnosticMode)
     }
 
     /// Runs `operation` on the engine's queue, in the order sent.
@@ -92,6 +95,14 @@ actor PlaybackEngine {
     }
 
     func emit(_ event: AudioEvent) {
+        switch event {
+        case .buffering(let waiting): AudioDiagnostics.record("buffering=\(waiting) generation=\(generation)")
+        case .advanced: AudioDiagnostics.record("handover generation=\(generation)")
+        case .started: AudioDiagnostics.record("started generation=\(generation)")
+        case .failed: AudioDiagnostics.record("audio failure generation=\(generation)")
+        case .finished: AudioDiagnostics.record("finished generation=\(generation)")
+        default: break
+        }
         events.yield(Stamped(session: session, event: event))
     }
 
@@ -211,6 +222,29 @@ actor PlaybackEngine {
         seek(to: clock.position(), session: session)
     }
 
+    /// The stage is built for the measured set, so a change restarts the output as a device change does: the sound
+    /// carries on from the same position, after a short gap. A candidate change never restarts anything.
+    func setSpatialProfile(_ profile: String) {
+        graph.setSpatialProfile(profile)
+        guard heard != nil, !paused else { return }
+        let position = clock.position()
+        AudioDiagnostics.record("spatialProfile=\(profile) restart at musicalPosition=\(position)")
+        // Stopping is what lets the unit build the new set: it allocates its resources again when the output starts.
+        graph.engine.stop()
+        seek(to: position, session: session)
+    }
+
+    /// The room is prepared into the filters themselves, so a change restarts the output as a device change does: the
+    /// sound carries on from the same position, after a short gap. A candidate change never restarts anything.
+    func setSpatialAcoustic(_ acoustic: String) {
+        graph.setSpatialAcoustic(acoustic)
+        guard heard != nil, !paused else { return }
+        let position = clock.position()
+        AudioDiagnostics.record("spatialAcoustic=\(acoustic) restart at musicalPosition=\(position)")
+        graph.engine.stop()
+        seek(to: position, session: session)
+    }
+
     func cacheSize() -> Int64 {
         cache.size()
     }
@@ -222,6 +256,7 @@ actor PlaybackEngine {
     /// For after a media services reset, when the old graph no longer reaches the device. Drops anything playing; the
     /// mute, sound settings and speed carry over.
     func rebuildGraph() {
+        AudioDiagnostics.record("rebuildGraph variant=\(diagnosticMode.rawValue)")
         clear()
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
         observers = []
@@ -260,8 +295,10 @@ actor PlaybackEngine {
         ) { [weak self] notification in
             let reason = (notification.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt)
                 .flatMap(AVAudioSession.RouteChangeReason.init)
-            guard reason == .oldDeviceUnavailable else { return }
-            self?.send { $0.unplugged() }
+            self?.send {
+                $0.graph.updateSpatialRoute()
+                if reason == .oldDeviceUnavailable { $0.unplugged() }
+            }
         })
         #endif
     }
@@ -273,6 +310,7 @@ actor PlaybackEngine {
     }
 
     private func outputChanged() {
+        AudioDiagnostics.record("engineConfigurationChange; reconnecting at musicalPosition=\(clock.position())")
         graph.connectOutput()
         guard heard != nil else { return }
         seek(to: clock.position(), session: session)

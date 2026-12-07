@@ -32,7 +32,7 @@ public enum Accent: String, Codable, CaseIterable, Sendable {
     /// As `0xRRGGBB`, or nil for the artwork's, which changes with the song.
     public var rgb: UInt32? {
         switch self {
-        case .lily: 0xd65db1  // The orchid of Lily's icon
+        case .lily: 0x2f5cff  // Lily's own blue
         case .red: 0xff0033  // YouTube Music's red
         case .orange: 0xff6a13
         case .green: 0x1db954
@@ -68,6 +68,8 @@ public struct Settings: Codable, Equatable, Sendable {
     public static let crossfadeLengths: [Double] = [1, 2, 3, 4, 5, 6, 8, 10, 12]
     /// The audio cache caps Settings offers, in bytes.
     public static let audioCacheSizes: [Int64] = [20, 40, 100, 250, 500, 1_000, 2_000].map { $0 * 1_000_000 }
+    /// The measured BRIR sets Sound Lab offers, as `spatialProfile` keeps them.
+    public static let spatialProfiles = ["d1", "d2", "iosr"]
 
     public var muted = false
     public var quality: AudioQuality = .high
@@ -91,13 +93,24 @@ public struct Settings: Codable, Equatable, Sendable {
     public var equaliserGains: [Float] = Array(repeating: 0, count: Settings.equaliserFrequencies.count)
     public var crossfeed = false
     public var widen = false
+    /// Fixed binaural rendering, independent of system Spatial Audio. Existing installations remain off.
+    public var spatializeStereo = false
+    /// R7 listening candidate: externalizedStereo, hybrid, trueStereo or adaptiveSurround. The normal Spatialize stereo
+    /// switch turns on E, the candidate built for externalization; Sound Lab is the only place that writes this.
+    public var spatialCandidate = "externalizedStereo"
+    /// The measured BRIR set the stage is built from: d1, d2 or iosr. Only Sound Lab writes it.
+    public var spatialProfile = "d1"
+    /// The acoustic room the stage is built from, as `depth+late`, for example `balanced+ms150`. Only Sound Lab writes
+    /// it; the stage falls back to `measured+full`, the payload itself, for anything it does not know.
+    public var spatialAcoustic = "measured+full"
     public var mono = false
     /// From -1, the left side alone, to 1, the right.
     public var balance: Float = 0
     /// Report songs played to the signed-in account's YouTube history.
     public var youtubeHistory = true
     public var ratingButtons = true
-    public var look: Look = .black
+    /// The phone's appearance, Light or Black, unless another look is chosen.
+    public var look: Look = .system
     public var accent: Accent = .lily
     /// Off metered networks, as downloads, since each clip is several MB.
     public var animatedArt: AnimatedArt = .wifi
@@ -105,6 +118,9 @@ public struct Settings: Codable, Equatable, Sendable {
     public var lyricsTranslation = false
     /// Likewise its romanisation.
     public var lyricsRomanisation = false
+    /// Lyrics' block-by-block motion exaggerated ten times over, with the offset drawn over each phrase, so the wave
+    /// can be seen on a phone and told apart from a plain scroll. A check, not a look.
+    public var lyricsDiagnostics = false
     /// The account has been served Premium formats, so songs without them (music videos) never mark it as not Premium.
     public var premiumAccount = false
     /// The account was taken as without Premium: songs start on the free stream while a background check confirms it.
@@ -191,6 +207,10 @@ public struct Settings: Codable, Equatable, Sendable {
         }
         file.read(&crossfeed, .crossfeed)
         file.read(&widen, .widen)
+        file.read(&spatializeStereo, .spatializeStereo)
+        file.read(&spatialCandidate, .spatialCandidate)
+        file.read(&spatialProfile, .spatialProfile) { Self.spatialProfiles.contains($0) }
+        file.read(&spatialAcoustic, .spatialAcoustic)
         file.read(&mono, .mono)
         file.read(&balance, .balance)
         balance = min(max(balance, -1), 1)

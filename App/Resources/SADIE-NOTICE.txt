@@ -1,0 +1,9 @@
+SADIE II Database — Copyright 2018 University of York.
+This product includes modified data developed at The Audio Lab, University of York, UK (Cal Armstrong, Lewis Thresh, Gavin Kearney) as part of the SADIE Project.
+Licensed under Apache License 2.0; see SADIE-LICENSE.txt.
+Source: https://www.york.ac.uk/sadie-project/database.html
+Release v2-2, DOI 10.5281/zenodo.12092466, D1_48K_24bit_256tap_FIR_SOFA.sofa.
+Reference: Armstrong, Thresh, Murphy and Kearney (2018), A Perceptual Evaluation of Individual and Non-Individual HRTFs: A Case Study of the SADIE II Database. DOI 10.3390/app8112029.
+Modifications: five horizontal directions selected (30, -30, 0, 110, -110 degrees); int16 quantization with shared scale 32767; common leading silence removal at preparation; shared time-origin sinc resampling for 44.1 kHz. No per-ear normalization, no personal Apple profile, no headphone EQ from the database.
+The original HRIRs already contain diffuse-field equalization and low-frequency extension. Lily adds no further diffuse-field inverse EQ.
+Raw selected bytes SHA-256: 8b37ac89bec37682fc7166a3ac39e2c14e0c3f5be441b87d28ae40a1556bf3c5

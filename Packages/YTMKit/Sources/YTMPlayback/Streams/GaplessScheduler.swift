@@ -50,6 +50,18 @@ struct GaplessScheduler {
         tried = id
     }
 
+    /// Whether a blend between the song playing and the one queued for it is under way: a transition other than
+    /// gapless, with that song ready and the current one inside its reach. Only then does the player say "Mixing".
+    func blending(
+        position: Double, duration: Double, started: Bool, current: Track?, next: Track?, transition: Transition
+    ) -> Bool {
+        guard started, queued != nil, !queuedFailed, duration > 0, let next else { return false }
+        // Album tracks in order run straight on, as `plan` has them.
+        let transition = Self.inAlbumOrder(current, next) ? Transition.gapless : transition
+        if case .gapless = transition { return false }
+        return duration - position <= transition.reach
+    }
+
     mutating func setQueued(_ queued: Queued) {
         self.queued = queued
         queuedFailed = false
@@ -75,12 +87,21 @@ struct GaplessScheduler {
 extension PlayerController {
     /// Run every tick while playing; copies nothing until a song is due.
     func updateGapless(at position: Double) {
-        guard sleepTimer != .endOfSong else { return }
+        guard sleepTimer != .endOfSong else {
+            if isMixing { isMixing = false }
+            return
+        }
         let next = queue.peekNext(repeat: repeatMode)
+        let transition = settings.value.transition
         let plan = gapless.plan(
             position: position, duration: playback.duration, started: playback.started,
-            current: queue.current, next: next, transition: settings.value.transition, speed: audio.speed
+            current: queue.current, next: next, transition: transition, speed: audio.speed
         )
+        let mixing = gapless.blending(
+            position: position, duration: playback.duration, started: playback.started,
+            current: queue.current, next: next, transition: transition
+        )
+        if isMixing != mixing { isMixing = mixing }
         if plan.stale { dropQueuedNext() }
         guard let (nextID, transition) = plan.due, let next else { return }
         gapless.markTried(nextID)
@@ -110,6 +131,7 @@ extension PlayerController {
     /// Keeps the stream for later; the next tick queues the song again, with the settings as they are then.
     func dropQueuedNext() {
         queueing?.cancel()
+        if isMixing { isMixing = false }
         guard gapless.queued != nil else { return gapless.forget() }
         gapless.unqueue(into: &prefetcher)
         audio.setNext(nil, .gapless)
@@ -117,6 +139,7 @@ extension PlayerController {
 
     /// The queued song became audible: moves the queue on without loading anything.
     func advanceGapless(to queued: GaplessScheduler.Queued) {
+        if isMixing { isMixing = false }
         guard let track = queue.advance(user: false, repeat: repeatMode), track.id == queued.trackID else {
             // The queue changed under the engine; play what it says now.
             startCurrent()

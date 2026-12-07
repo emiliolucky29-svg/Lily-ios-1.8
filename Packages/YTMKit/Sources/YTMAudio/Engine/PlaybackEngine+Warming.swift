@@ -22,6 +22,7 @@ extension PlaybackEngine {
     func keepWarm(_ track: Track) {
         let task = track.download
         track.cancel()
+        track.dropStretch()
         guard warmed == nil, let task, !track.loader.isComplete, track.failure == nil, track.item.contentLength > 0 else { return }
         warmed = Warmed(item: track.item, loader: track.loader, task: task)
     }

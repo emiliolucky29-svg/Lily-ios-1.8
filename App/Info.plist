@@ -12,6 +12,8 @@
 		<string>altstore</string>
 		<string>feather</string>
 	</array>
+	<key>LilyBuiltBundleIdentifier</key>
+	<string>$(PRODUCT_BUNDLE_IDENTIFIER)</string>
 	<key>AVInitialRouteSharingPolicy</key>
 	<string>LongFormAudio</string>
 	<key>UIBackgroundModes</key>

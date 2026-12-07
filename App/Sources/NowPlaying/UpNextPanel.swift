@@ -119,10 +119,14 @@ struct UpNextPanel: View, Equatable {
             }
         }
         .contextMenu {
-            Button("Play next") { app.player.playNext(queueOffsets: offsets([entry.id])) }
-                .disabled(current)
-            Button("Remove from queue") { app.player.removeFromQueue(atOffsets: offsets([entry.id])) }
-                .disabled(current)
+            Button { app.player.playNext(queueOffsets: offsets([entry.id])) } label: {
+                Label("Play next", systemImage: "text.line.first.and.arrowtriangle.forward")
+            }
+            .disabled(current)
+            Button { app.player.removeFromQueue(atOffsets: offsets([entry.id])) } label: {
+                Label("Remove from queue", systemImage: "minus.circle")
+            }
+            .disabled(current)
             TrackDownloadItem(track: entry.item)
             LinkItems(link: entry.item.link, title: entry.item.title)
             if let artist = entry.item.artists.first { BlockItem(artist: artist) }

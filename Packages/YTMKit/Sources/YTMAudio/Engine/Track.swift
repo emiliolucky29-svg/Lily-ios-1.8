@@ -23,6 +23,8 @@ final class Track {
     /// Automix's analyses, kept as each decodes seconds of the file.
     private var analysedTail: (end: Int64, analysis: Automix.Analysis)?
     private var analysedIntro: Automix.Analysis?
+    /// The bytes its end was last scanned over, so a scan waiting on them runs once an arrival, not once a buffer.
+    private var scannedBytes: Int64 = -1
     private var startAt: Double
     /// The file's first bytes, until there are enough to tell its container.
     private var head = Data()
@@ -45,10 +47,43 @@ final class Track {
     }
 
     var sampleRate: Double? { decoder?.sampleRate }
-    var position: Int64 { decoder?.position ?? 0 }
+
+    /// Where its sound heard is: its decoder's frame, or where its stretch has taken it, so a blend's tempo never
+    /// moves its progress or its lyrics.
+    var position: Int64 {
+        guard let stretch else { return decoder?.position ?? 0 }
+        return stretchOrigin + Int64(max(stretch.sourcePosition, 0).rounded())
+    }
+
+    /// Its sound re-timed through a blend, from the frame it was at then; nil until a blend moves its tempo.
+    private(set) var stretch: Stretch?
+    private var stretchOrigin: Int64 = 0
+
+    /// Starts re-timing its sound from where it is, so its beat lands on the outgoing item's. Once it is, it keeps
+    /// it to the end: the frames its stretch reads ahead of the sound heard are its own, and dropping it would skip
+    /// them.
+    func beginStretch() {
+        guard stretch == nil, let rate = sampleRate else { return }
+        stretchOrigin = decoder?.position ?? 0
+        stretch = Stretch(rate: rate)
+    }
+
+    /// A kept item is played as it is: a stretch held over from a blend would skip what it read ahead.
+    func dropStretch() {
+        stretch = nil
+        stretchOrigin = 0
+    }
 
     /// The item's length in frames, once its file is complete.
     var length: Int64? { decoder?.length(of: state) }
+
+    /// Its length in frames as its container states it, before every byte has arrived, so a song still streaming
+    /// can be blended; nil where its container doesn't say, as a live one's.
+    var declaredEnd: Int64? {
+        if let length { return length }
+        guard let rate = sampleRate, let duration = source?.format?.duration, duration > 0 else { return nil }
+        return Int64((duration * rate).rounded())
+    }
 
     /// Its length in seconds: exact once its file is complete, else as its container states.
     var duration: Double? {
@@ -108,6 +143,8 @@ final class Track {
     /// Starts again at `seconds`, or there once the decoder opens.
     func seek(to seconds: Double) {
         finished = false
+        // Its stretch held the frames it reads ahead of the sound heard, which a seek drops with it.
+        stretch = nil
         guard let decoder else {
             startAt = seconds
             return
@@ -165,28 +202,63 @@ final class Track {
     /// `measure` the `measured` frames before them too. Nil until the file is complete.
     func soundEnd(limit: Int64, measuring measured: Int64 = 0, _ measure: (Crossfade.Channels, Int) -> Void = { _, _ in }) -> Int64? {
         guard let length else { return nil }
+        return soundEnd(end: length, limit: limit, measuring: measured, measure)?.end
+    }
+
+    /// As `soundEnd`, for an item whose file isn't complete, its `end` being the length its container states. False
+    /// while its bytes are still coming, so an end is never taken for silence that merely hasn't downloaded.
+    func soundEnd(
+        end length: Int64, limit: Int64, measuring measured: Int64 = 0,
+        _ measure: (Crossfade.Channels, Int) -> Void = { _, _ in }
+    ) -> (end: Int64, complete: Bool)? {
         let cut = max(length - limit, 0)
-        var end = cut
+        var stop = cut
         let scanned = scan(from: max(cut - measured, 0)) { channels, count, start in
             measure(channels, count)
             let found = Crossfade.soundEnd(channels, count: count)
             if found > 0 {
-                end = max(end, start + Int64(found))
+                stop = max(stop, start + Int64(found))
             }
             return true
         }
-        return scanned ? end : length
+        return scanned ? (stop, true) : (length, false)
     }
 
     /// As `soundEnd`, with Automix's analysis from `frames` before the cut to the sound end. An unreadable end
     /// analyses as nothing, so it switches without a blend.
     func tail(limit: Int64, frames: Int64) -> (end: Int64, analysis: Automix.Analysis)? {
-        if let analysedTail { return analysedTail }
-        guard let length, let rate = sampleRate else { return nil }
+        guard let length else { return nil }
+        return tail(end: length, limit: limit, frames: frames)
+    }
+
+    /// As `tail`, for an item whose file isn't complete, its `end` being the length its container states. Nil while
+    /// its end's bytes are still coming, so the plan waits for them rather than being drawn from nothing.
+    func tail(end: Int64, limit: Int64, frames: Int64) -> (end: Int64, analysis: Automix.Analysis)? {
+        if let analysedTail, analysedTail.end == end { return analysedTail }
+        guard let rate = sampleRate, end > 0 else { return nil }
+        if !state.complete {
+            // One scan an arrival: what waits on bytes waits for new ones, not for the next half second of sound.
+            guard loader.available != scannedBytes else { return nil }
+            scannedBytes = loader.available
+        }
         var meter = Automix.Meter(rate: rate, frames: Int(limit + frames))
-        guard let end = soundEnd(limit: limit, measuring: frames, { meter.add($0, count: $1) }) else { return nil }
-        analysedTail = (end, meter.analysis(frames: Int(end - max(length - limit - frames, 0))))
+        guard let found = soundEnd(end: end, limit: limit, measuring: frames, { meter.add($0, count: $1) }),
+              found.complete
+        else { return nil }
+        analysedTail = (found.end, meter.analysis(frames: Int(max(found.end - max(end - limit - frames, 0), 0))))
         return analysedTail
+    }
+
+    /// Asks its download for the end a blend will need, so a song still streaming is analysed as one on disk is.
+    /// The bytes are estimated from its length and the file's, which a constant bitrate makes close enough.
+    func prefetchTail(seconds: Double) {
+        guard !loader.isComplete, loader.tailBytes == 0, item.contentLength > 0,
+              let rate = sampleRate, let end = declaredEnd, end > 0
+        else { return }
+        let duration = Double(end) / rate
+        guard duration > 0 else { return }
+        let wanted = Int64((Double(item.contentLength) / duration * seconds).rounded())
+        loader.tailBytes = min(max(wanted, StreamLoader.warmLength), item.contentLength)
     }
 
     /// Automix's analysis of its next `frames` from the lead trimmed; nil until their bytes have arrived.

@@ -1,0 +1,6 @@
+# actionlint's built-in list of runner labels predates the xcode-27 image, which GitHub documents as
+# `xcode-27` or `xcode-27-xlarge` (actions/runner-images, images/macos/xcode-27-arm64-Readme.md). The image carries
+# Xcode 27.2, which this project's Swift 6.4 tools version needs; macos-26 stops at Xcode 26.
+self-hosted-runner:
+  labels:
+    - xcode-27

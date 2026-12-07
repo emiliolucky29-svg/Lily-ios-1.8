@@ -1,0 +1,18 @@
+{
+  "format": "Lily tonal correction v1",
+  "dataset": "SADIE II D1 BRIRs, Apache-2.0, DOI 10.3390/app8112029",
+  "length": 129,
+  "delayFrames": 64,
+  "samplingRate": 48000,
+  "maxCorrectionDB": 3,
+  "maxAppliedDB": 2.820456684081964,
+  "noCorrectionOutsideHz": [
+    120,
+    16000
+  ],
+  "encoding": "int16 little-endian, value / 32767, one common filter for both ears",
+  "rawBytes": 258,
+  "rawSHA256": "22ce2cc9933f62cc166296cbbd744f75e4d693c71feaeabf3635beb9250e6cb3",
+  "maxAbsoluteQuantisationError": 1.4947067133311406e-05,
+  "interpretation": "narrow peak/notch regularisation only; not a calibrated Apple or AirPods response"
+}

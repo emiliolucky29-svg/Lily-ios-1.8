@@ -156,11 +156,11 @@ import Testing
         #expect(unblocked && settings.blockedArtists.isEmpty)
     }
 
-    @Test func defaultsToLilysOrchidOnBlack() {
+    @Test func defaultsToLilysBlueFollowingTheSystem() {
         let settings = Settings()
-        #expect(settings.accent == .lily && settings.look == .black)
+        #expect(settings.accent == .lily && settings.look == .system)
         #expect(Accent.allCases.first == .lily, "offered first")
-        #expect(Accent.lily.rgb == 0xd65db1)
+        #expect(Accent.lily.rgb == 0x2f5cff)
     }
 
     @Test func accentsAreLilysColours() {

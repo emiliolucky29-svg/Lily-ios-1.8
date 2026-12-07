@@ -4,3 +4,13 @@
 #include? "Secrets.xcconfig"
 
 PRODUCT_BUNDLE_IDENTIFIER = local.lily.ios
+
+// The Spatial Audio Profile capability's entitlement, App/Lily.entitlements. Empty unless a signing set-up
+// authorises it: an unsigned build embeds no entitlements at all, and a profile that doesn't carry
+// com.apple.developer.spatial-audio.profile-access can't be signed with it. Set it, with a paid team whose App ID
+// has the capability, as
+//   SPATIAL_AUDIO_ENTITLEMENTS = App/Lily.entitlements
+// in Secrets.xcconfig, or pass CODE_SIGN_ENTITLEMENTS=App/Lily.entitlements to xcodebuild with signing enabled.
+// scripts/validate-signed-ipa.sh then reports whether the entitlement is in both the signature and the profile.
+SPATIAL_AUDIO_ENTITLEMENTS =
+CODE_SIGN_ENTITLEMENTS = $(SPATIAL_AUDIO_ENTITLEMENTS)

@@ -379,10 +379,44 @@ struct AutomixTests {
         #expect(seconds(Double(mix.frames)) == 2.5)
     }
 
-    @Test func leavesBeatsThatWouldDriftApart() {
+    /// Two tempos further apart than a stretch can hide are relayed, a beat or two of the outgoing item, with
+    /// neither heard over the other.
+    @Test func relaysBeatsThatWouldDriftApart() {
         let tail = analysed(clicks(120, from: 0.21, for: 20))
         let intro = analysed(clicks(128, from: 0.37, for: 12))
-        #expect(Automix.plan(tail: tail, intro: intro, rate: rate, room: .max).frames == Int(Automix.minSeconds * rate))
+        let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: .max)
+        #expect(mix.kind == .relay, "\(mix.kind) \(mix.note)")
+        #expect(mix.rate == 1, "no stretch where the tempos are that far apart")
+        #expect(mix.frames <= Int(Automix.maxRelaySeconds * rate), "\(seconds(Double(mix.frames))) s")
+    }
+
+    /// A tempo a stretch can hide is blended, the incoming item's beat moved to the outgoing one's.
+    @Test func stretchesATempoWithinAStretch() {
+        let tail = analysed(clicks(120, from: 0.21, for: 20))
+        let intro = analysed(clicks(124, from: 0.37, for: 12))
+        let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: .max)
+        #expect(mix.kind == .instrumental, "\(mix.kind) \(mix.note)")
+        #expect(abs(mix.rate - 120.0 / 124) < 0.002, "\(mix.rate)")
+        #expect(abs(mix.rateEnd - 1) < 1e-9, "back to its own tempo by the end")
+    }
+
+    /// A song still streaming has no complete file, so its own end is the length its container states, and a blend is
+    /// still planned over it: the shortest one, or the incoming item's build, as no fade could be heard.
+    @Test func plansABlendOverAnItemStillStreaming() {
+        let intro = analysed(clicks(124, from: 0.11, for: 12))
+        let mix = Automix.plan(end: Int64(20 * rate), intro: intro, rate: rate, room: .max)
+        #expect(mix.kind == .instrumental, "\(mix.kind) \(mix.note)")
+        #expect(abs(Double(mix.frames) / rate - Automix.minSeconds) < 0.01, "\(Double(mix.frames) / rate) s")
+        #expect(mix.rate == 1, "no tempo to move, as its own isn't known")
+        #expect(mix.frames > 0, "a blend rather than a cut")
+    }
+
+    /// Only a blend of what room there is left stays within it.
+    @Test func plansABlendOfAStreamingItemWithinTheRoomLeft() {
+        let intro = analysed(noise(12) { _ in 1 })
+        let mix = Automix.plan(end: Int64(20 * rate), intro: intro, rate: rate, room: Int(1.5 * rate))
+        #expect(Double(mix.frames) <= 1.5 * rate, "\(Double(mix.frames) / rate) s")
+        #expect(mix.frames > 0, "a blend rather than a cut")
     }
 
     @Test func foldsDoubleTimeOntoTheBeat() {

@@ -19,11 +19,45 @@ extension PlayerController {
         apply(settings.value)
     }
 
+    /// As the queue's own Shuffle button turns it on or off, leaving Smart Shuffle to Settings, which cycles the three.
+    public func setShuffle(_ on: Bool) {
+        guard (settings.value.shuffle != .off) != on else { return }
+        settings.value.shuffle = on ? .on : .off
+        apply(settings.value)
+    }
+
     public func cycleRepeat() {
         settings.value.repeatMode = switch settings.value.repeatMode {
         case .off: .all
         case .all: .one
         case .one: .off
+        }
+        apply(settings.value)
+    }
+
+    public func setRepeat(_ mode: RepeatMode) {
+        guard settings.value.repeatMode != mode else { return }
+        settings.value.repeatMode = mode
+        apply(settings.value)
+    }
+
+    /// Off, then similar songs after the queue's own, as the queue's AutoPlay button turns it.
+    public func toggleAutoplay() {
+        settings.value.autoplay.toggle()
+        apply(settings.value)
+    }
+
+    /// The fourth of the queue's buttons: no blend, a crossfade, or Automix, which our engine really plans from
+    /// both songs' sound. Each is the setting Settings ▸ Playback keeps.
+    public func cycleTransition() {
+        let current = settings.value
+        if current.automix {
+            settings.value.automix = false
+            settings.value.crossfade = false
+        } else if current.crossfade {
+            settings.value.automix = true
+        } else {
+            settings.value.crossfade = true
         }
         apply(settings.value)
     }
@@ -54,6 +88,26 @@ extension PlayerController {
         })
     }
 
+    /// Live from Sound Lab: the preference is kept, and the running engine is told now.
+    public func setSpatialCandidate(_ candidate: String) {
+        if settings.value.spatialCandidate != candidate { settings.value.spatialCandidate = candidate }
+        if audio.spatialCandidate != candidate { audio.spatialCandidate = candidate }
+    }
+
+    /// Live from Sound Lab: the measured set is kept, and the renderer is built again from it while the sound carries
+    /// on from the same position. A candidate change never does that.
+    public func setSpatialProfile(_ profile: String) {
+        guard Settings.spatialProfiles.contains(profile) else { return }
+        if settings.value.spatialProfile != profile { settings.value.spatialProfile = profile }
+        if audio.spatialProfile != profile { audio.spatialProfile = profile }
+    }
+
+    /// Live from Sound Lab: the acoustic room is kept, and the renderer is built again from it at the same position.
+    public func setSpatialAcoustic(_ acoustic: String) {
+        if settings.value.spatialAcoustic != acoustic { settings.value.spatialAcoustic = acoustic }
+        if audio.spatialAcoustic != acoustic { audio.spatialAcoustic = acoustic }
+    }
+
     /// Does only what changed since the settings last applied.
     func apply(_ new: Settings) {
         let old = applied
@@ -63,6 +117,10 @@ extension PlayerController {
         if audio.normalise != level { audio.normalise = level }
         if audio.crossfeed != new.crossfeed { audio.crossfeed = new.crossfeed }
         if audio.widen != new.widen { audio.widen = new.widen }
+        if audio.spatializeStereo != new.spatializeStereo { audio.spatializeStereo = new.spatializeStereo }
+        if audio.spatialCandidate != new.spatialCandidate { audio.spatialCandidate = new.spatialCandidate }
+        if audio.spatialProfile != new.spatialProfile { audio.spatialProfile = new.spatialProfile }
+        if audio.spatialAcoustic != new.spatialAcoustic { audio.spatialAcoustic = new.spatialAcoustic }
         if audio.mono != new.mono { audio.mono = new.mono }
         if audio.balance != new.balance { audio.balance = new.balance }
         if audio.pauseOnUnplug != new.pauseOnUnplug { audio.pauseOnUnplug = new.pauseOnUnplug }
@@ -88,6 +146,10 @@ extension PlayerController {
         }
         if old.shuffle != new.shuffle || old.repeatMode != new.repeatMode {
             queueEdited()
+        }
+        if old.autoplay, !new.autoplay {
+            // AutoPlay's recommendations stop being offered; the song playing and the queue's own songs stay.
+            dropAutoplay()
         }
         if old.blockedArtists != new.blockedArtists {
             // Only those just blocked, so a song chosen by one blocked before stays.

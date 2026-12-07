@@ -74,6 +74,13 @@ import YTMCore
     @ObservationIgnored private let chooser: StreamChooser
     @ObservationIgnored private let store: FileStore
     @ObservationIgnored private let audio: AudioDownloader
+    /// The lyrics kept beside their song, and those still to fetch: one at a time, as the sites are rate limited
+    /// and an album may be hundreds of songs.
+    @ObservationIgnored private let lyrics: DownloadedLyrics
+    @ObservationIgnored private var lyricsWanted: [Track] = []
+    /// Songs queued this run, so one is never asked for twice.
+    @ObservationIgnored private var lyricsQueued: Set<String> = []
+    @ObservationIgnored private var lyricsTask: Task<Void, Never>?
     @ObservationIgnored private let monitor = NWPathMonitor()
 
     init(
@@ -89,11 +96,12 @@ import YTMCore
         audio = AudioDownloader(directory: store.downloads.appending(path: "Audio", directoryHint: .isDirectory)) {
             Proxy.configurations
         }
+        lyrics = DownloadedLyrics(store: store)
     }
 
     isolated deinit {
         monitor.cancel()
-        for task in [watching, refreshing, resting] { task?.cancel() }
+        for task in [watching, refreshing, resting, lyricsTask] { task?.cancel() }
         for download in active.values { download.task.cancel() }
     }
 
@@ -159,6 +167,8 @@ import YTMCore
         resting = nil
         reconcile()
         refreshIfDue()
+        // The words of songs that failed to fetch are tried again, as a song is.
+        startLyrics()
     }
 
     func stream(for videoId: String) -> ResolvedStream? {
@@ -180,10 +190,14 @@ import YTMCore
             // Clears files left by downloads cut short. Only after a good read, as an unreadable
             // index's songs are still on the phone.
             let (audio, keys, artwork) = (audio, Set(index.songs.values.map(\.key)), keptArtwork)
+            let (files, songs) = (lyrics, Set(index.songs.keys))
             Task {
                 await audio.removeAll(except: keys)
                 await ImagePipeline.shared.keepOnly(artwork)
+                // Lyrics of downloads the index no longer holds, as after a restore.
+                await files.removeAll(except: songs)
             }
+            backfillLyrics()
         }
         watchNetwork()
     }
@@ -223,10 +237,14 @@ import YTMCore
         if !unwanted.isEmpty {
             index.songs = index.songs.filter { wantedIDs.contains($0.key) }
             outOfRoom = false
-            let (audio, keys, artwork) = (audio, unwanted.map(\.key), keptArtwork)
+            let gone = unwanted.map(\.track.id)
+            forgetLyrics(of: gone)
+            let (audio, keys, artwork, files) = (audio, unwanted.map(\.key), keptArtwork, lyrics)
             Task {
                 await audio.remove(keys)
                 await ImagePipeline.shared.keepOnly(artwork)
+                // Its words go with it, as they come back with the song.
+                await files.remove(gone)
             }
         }
         if saving || !unwanted.isEmpty { saveNow() }
@@ -289,6 +307,8 @@ import YTMCore
         switch result {
         case .success(let stream):
             index.songs[track.id] = DownloadedSong(track: track, stream: stream, added: .now)
+            // Its words alongside it, so it reads as it does online with no connection at all.
+            wantLyrics([track])
             if !indexSaving.isPending { indexSaving.schedule { [weak self] in self?.saveNow() } }
         case .failure(AudioFailure.storage):
             if !outOfRoom { toasts.yield("There's no room to download more songs. Free some space and try again.") }
@@ -320,6 +340,83 @@ import YTMCore
 
     private static func isNetwork(_ error: any Error) -> Bool {
         error is URLError || (error as? YTMError)?.kind == .network || [.download, .dropped].contains(error as? AudioFailure)
+    }
+
+    // MARK: Lyrics
+
+    /// Queues the words of songs just downloaded. They are fetched one at a time, as the sites are rate limited and a
+    /// big album is hundreds of songs.
+    func wantLyrics(_ tracks: some Sequence<Track>) {
+        for track in tracks where lyricsQueued.insert(track.id).inserted {
+            lyricsWanted.append(track)
+        }
+        startLyrics()
+    }
+
+    /// The words of songs already on the phone from before they were kept, queued at the next start or return online.
+    func backfillLyrics() {
+        let songs = lyricsToBackfill(asked: [])
+        guard !songs.isEmpty else { return }
+        let files = lyrics
+        Task { [weak self] in
+            // Read off the main actor, as the folder may hold hundreds of files.
+            let asked = await files.asked()
+            self?.wantLyrics(self?.lyricsToBackfill(asked: asked) ?? [])
+        }
+    }
+
+    /// The downloaded songs still to ask about, newest first, leaving out those the folder shows were asked for
+    /// already, whether the sites had words for them or none.
+    func lyricsToBackfill(asked: Set<String>) -> [Track] {
+        index.songs.values
+            .sorted { $0.added > $1.added }
+            .map(\.track)
+            .filter { !asked.contains($0.id) }
+    }
+
+    /// One at a time, and only on a network downloads may use, so a song's words wait with it.
+    private func startLyrics() {
+        guard lyricsTask == nil, !lyricsWanted.isEmpty, canDownload, !held else { return }
+        lyricsTask = Task { [weak self] in
+            while !Task.isCancelled {
+                guard let self, self.canDownload, !self.held, !self.lyricsWanted.isEmpty else { break }
+                let track = self.lyricsWanted.removeFirst()
+                // A failure is the network's, not the song's, so the rest wait rather than each failing in turn.
+                guard await self.fetchLyrics(track) else { break }
+            }
+            self?.lyricsTask = nil
+        }
+    }
+
+    /// Fetches one song's words, best timing first, and keeps them beside its file. False when they should be tried
+    /// again later rather than the queue moving on.
+    private func fetchLyrics(_ track: Track) async -> Bool {
+        // Kept already, as from before a download was repeated.
+        if await lyrics.lyrics(for: track.id) != nil { return true }
+        do {
+            let found = try await music.lyrics(for: track)
+            // Taken off the phone while it was asked, so nothing is written for it: its removal took what it had.
+            if wantedIDs.contains(track.id) {
+                // A song the sites have no words for is noted, so the next launch doesn't spend a request on it.
+                if let found { await lyrics.save(found, for: track.id) } else { await lyrics.markNoLyrics(for: track.id) }
+            }
+            return true
+        } catch is CancellationError {
+            return false
+        } catch {
+            // Not the song's fault: kept for the next time downloads resume.
+            lyricsWanted.append(track)
+            let reason = sentence(for: error)
+            Logger.playback.info("\(track.id, privacy: .public): lyrics couldn't be downloaded: \(reason, privacy: .public)")
+            return false
+        }
+    }
+
+    /// A song taken off the phone needs its words asked for again should it come back.
+    private func forgetLyrics(of ids: [String]) {
+        let gone = Set(ids)
+        lyricsWanted.removeAll { gone.contains($0.id) }
+        for id in gone { lyricsQueued.remove(id) }
     }
 
     // MARK: The network

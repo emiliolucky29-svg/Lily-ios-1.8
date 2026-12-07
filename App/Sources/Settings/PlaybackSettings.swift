@@ -4,116 +4,90 @@ import YTMCore
 
 struct PlaybackSettings: View {
     @Environment(AppModel.self) private var app
+    @AppStorage("lyricsPlainMotion") private var plainMotion = false
+    @AppStorage("lyricsStateDiagnostics") private var stateDiagnostics = false
 
     var body: some View {
         @Bindable var settings = app.settings
-        SettingRow(label: "Audio quality", detail: qualityDetail(settings.value.quality), stacked: true) {
-            ChoicePills(
-                choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")],
-                selection: $settings.value.quality
-            )
+        SettingsGroup(title: "Audio") {
+            SettingsPicker(label: "Quality", choices: Self.qualities, selection: $settings.value.quality)
+            SettingsPicker(label: "Speed", choices: Self.speeds, selection: $settings.value.speed)
         }
-        SettingRow(label: "Speed", detail: "Faster or slower, the pitch moving with it as on a record.", stacked: true) {
-            ChoicePills(choices: Settings.speeds.map { ($0, "\($0.formatted())×") }, selection: $settings.value.speed)
-        }
-        ToggleRow(
-            label: "Automix",
-            detail: "Blends each track into the next as a DJ would: over a fade-out or a quiet intro, on the beat when tempos agree, one bass at a time. Tracks of an album played in order still run straight on.",
-            isOn: $settings.value.automix
-        )
-        // Automix blends in its place.
-        if !settings.value.automix {
-            SettingRow(label: "Crossfade", detail: "Fades each track into the next. Tracks of an album played in order still run straight on.") {
-                HStack(spacing: 12) {
-                    if settings.value.crossfade {
-                        Menu {
-                            ForEach(Settings.crossfadeLengths, id: \.self) { seconds in
-                                Button(Self.length(seconds)) { settings.value.crossfadeSeconds = seconds }
-                            }
-                        } label: {
-                            PillLabel(title: Self.length(settings.value.crossfadeSeconds), small: true)
-                        }
-                    }
-                    Toggle("Crossfade", isOn: $settings.value.crossfade)
-                        .labelsHidden()
+        SettingsGroup(title: "Mixing", footer: "Automix blends each track into the next on the beat: one bass at a time, and two voices kept from masking each other.") {
+            ToggleRow(label: "Automix", isOn: $settings.value.automix)
+            // Automix blends in its place.
+            if !settings.value.automix {
+                ToggleRow(label: "Crossfade", isOn: $settings.value.crossfade)
+                if settings.value.crossfade {
+                    SettingsPicker(label: "Length", choices: Self.lengths, selection: $settings.value.crossfadeSeconds)
                 }
             }
         }
-        ToggleRow(
-            label: "Pause when unplugged",
-            detail: "Pauses when headphones or the device playing are unplugged, rather than carrying on through another.",
-            isOn: $settings.value.pauseOnUnplug
-        )
-        ToggleRow(
-            label: "Autoplay",
-            detail: "Keeps playing similar music when the queue ends.",
-            isOn: $settings.value.autoplay
-        )
-        SettingRow(
-            label: "Blocked artists",
-            detail: "Their songs are left out of what plays unless you pick one yourself. Block an artist from a song's or artist's menu."
-        ) {
-            NavigationLink(value: SettingsPage.blockedArtists) {
-                PillLabel(title: "Manage", small: true)
+        SettingsGroup(title: "Playback") {
+            ToggleRow(label: "Pause when unplugged", isOn: $settings.value.pauseOnUnplug)
+            ToggleRow(label: "Autoplay", isOn: $settings.value.autoplay)
+            if app.hasHinge {
+                ToggleRow(label: "Fold to scrub", isOn: $settings.value.foldToScrub)
             }
-            .buttonStyle(PressScale(scale: 0.96))
         }
-        if app.hasHinge {
-            ToggleRow(
-                label: "Fold to scrub",
-                detail: "With Now Playing open and the phone half open like a book, rest it a moment, then fold it to skip back or open it to skip ahead, 10 seconds a step.",
-                isOn: $settings.value.foldToScrub
+        SettingsGroup(title: "Lyrics", footer: "Plain motion compares word timing without the fill and colour.") {
+            ToggleRow(label: "Plain lyrics motion", isOn: $plainMotion)
+        }
+        SettingsGroup(
+            title: "Diagnostics",
+            footer: "Show word timing's state and target values, not measured screen pixels, and exaggerate the wave."
+        ) {
+            ToggleRow(label: "Lyrics state diagnostics", isOn: $stateDiagnostics)
+            ToggleRow(label: "Exaggerate the wave", isOn: $settings.value.lyricsDiagnostics)
+        }
+        SettingsGroup(title: "Library") {
+            SettingsLink(
+                label: "Blocked artists", value: app.blocked.isEmpty ? "None" : "\(app.blocked.count)",
+                page: SettingsPage.blockedArtists
             )
         }
-        StorageRow()
+        StorageGroup()
     }
 
-    private static func length(_ seconds: Double) -> String {
-        "\(seconds.formatted()) s"
-    }
-
-    private func qualityDetail(_ quality: AudioQuality) -> String {
-        switch quality {
-        case .low: "About 50 kbps, a third of the data of Normal. For a metered connection."
-        case .normal: "About 130 kbps, as YouTube Music plays without Premium."
-        case .high: app.player.premiumStatus.summary
-        }
-    }
+    private static let qualities: [(value: AudioQuality, title: String)] = [
+        (value: .low, title: "Low"),
+        (value: .normal, title: "Normal"),
+        (value: .high, title: "High"),
+    ]
+    private static let speeds: [(value: Double, title: String)] = Settings.speeds.map { (value: $0, title: "\($0.formatted())×") }
+    private static let lengths: [(value: Double, title: String)] = Settings.crossfadeLengths.map { (value: $0, title: "\($0.formatted()) s") }
 }
 
-private struct StorageRow: View {
+/// The songs kept on the phone, which play again without the network.
+private struct StorageGroup: View {
     @Environment(AppModel.self) private var app
     @State private var size: Int64?
 
     var body: some View {
         let limit = app.settings.value.audioCacheBytes
-        SettingRow(label: "Audio cache", detail: detail) {
-            HStack(spacing: 12) {
-                Menu {
-                    // A picker, so the size chosen is ticked.
-                    Picker("Cache size", selection: Binding(get: { limit }, set: setLimit)) {
-                        ForEach(Settings.audioCacheSizes, id: \.self) { Text(Self.bytes($0)).tag($0) }
-                    }
-                } label: {
-                    PillLabel(title: Self.bytes(limit), small: true)
+        SettingsGroup(title: "Storage", footer: footer) {
+            SettingsPicker(
+                label: "Cache size",
+                choices: Self.sizes,
+                selection: Binding { limit } set: { setLimit($0) }
+            )
+            SettingsButton(title: "Clear cache", destructive: true, enabled: (size ?? 0) > 0) {
+                Task {
+                    await app.audio.clearCache()
+                    size = await app.audio.cacheSizeBytes
                 }
-                .accessibilityLabel("Cache size")
-                .accessibilityValue(Self.bytes(limit))
-                PillButton(title: "Clear", small: true) {
-                    Task {
-                        await app.audio.clearCache()
-                        size = await app.audio.cacheSizeBytes
-                    }
-                }
-                .disabled(size == 0)
             }
         }
         .task { size = await app.audio.cacheSizeBytes }
     }
 
-    private var detail: String {
-        guard let size else { return "Songs played lately, kept so they play again without the network." }
-        return "\(Self.bytes(size)) of songs played lately, kept so they play again without the network."
+    private static let sizes: [(value: Int64, title: String)] = Settings.audioCacheSizes.map {
+        (value: $0, title: $0.formatted(.byteCount(style: .file)))
+    }
+
+    private var footer: String {
+        guard let size else { return "Songs played lately, kept for when there's no network." }
+        return "\(size.formatted(.byteCount(style: .file))) of songs played lately, kept for when there's no network."
     }
 
     private func setLimit(_ bytes: Int64) {
@@ -121,9 +95,5 @@ private struct StorageRow: View {
         // Set here as well as by the player, so the trim is queued ahead of the size read.
         app.audio.cacheLimitBytes = bytes
         Task { size = await app.audio.cacheSizeBytes }
-    }
-
-    private static func bytes(_ count: Int64) -> String {
-        count.formatted(.byteCount(style: .file))
     }
 }
