@@ -31,6 +31,19 @@ NOT_INSTALLED = {
         "checkedBy": "the member list of both files, read side by side; the host's model is what the design's views "
         "are compiled against, so a missing member is a compiler error rather than a silent difference",
     },
+    "Components/ScaledFont.swift": {
+        "state": "left-to-the-host",
+        "reason": "The file declares no type of its own: two methods on View and a private ViewModifier. The host's own "
+        "copy of the file is in the build, so a second copy would declare the same two methods twice.",
+        "replacedBy": "the host's App/Sources/Components/ScaledFont.swift",
+        "equivalent": "Compared against the host at the pinned commit: scaledFont(_:weight:) and cappedTypeSize() are "
+        "identical, ScaledFont's body is identical, and its relativeTo table — the twelve point sizes and the eleven "
+        "styles they map to — is identical. The host's copy adds headerLabel(_:) and pageTitle(_:), which the design "
+        "never had, so nothing the design drew changes.",
+        "checkedBy": "a diff of the two files, and the installer's own member check: had scaledFont or cappedTypeSize "
+        "differed or been absent, the install would have failed naming the member rather than quietly using the "
+        "host's",
+    },
 }
 
 

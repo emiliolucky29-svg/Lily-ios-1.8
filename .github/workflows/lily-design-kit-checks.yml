@@ -170,32 +170,35 @@ jobs:
         id: publish
         run: |
           set -euo pipefail
-          file="$RUNNER_TEMP/LilyDesignKit-source.zip"
-          sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
-          size=$(wc -c < "$file" | tr -d ' ')
-          url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
-            https://catbox.moe/user/api.php 2>/dev/null || true)
-          if [[ $url != https://* ]]; then
-            url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
-              https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
-          fi
-          [[ $url == https://* ]] || { echo "::error::the kit could not be uploaded"; exit 1; }
-          # A link nobody has fetched is not a delivery: it is downloaded again and compared.
-          curl -sSL --max-time 1800 -o "$RUNNER_TEMP/served.zip" "$url"
-          served=$(shasum -a 256 "$RUNNER_TEMP/served.zip" | cut -d' ' -f1)
-          if [[ $served != "$sha" ]]; then
-            echo "::error::the served file is $served, not the $sha that was uploaded"
-            exit 1
-          fi
+          # The hosts are tried in turn, and each candidate is downloaded again and compared before its link is
+          # used: catbox refused this runner's address on 2026-12-07, which is why there is more than one.
+          bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/LilyDesignKit-source.zip" --label KIT \
+            2>&1 | tee "$RUNNER_TEMP/publish.log"
+          status=$(sed -n 's/^DOWNLOAD_KIT_STATUS=//p' "$RUNNER_TEMP/publish.log")
+          url=$(sed -n 's/^DOWNLOAD_KIT_URL=//p' "$RUNNER_TEMP/publish.log")
+          sha=$(sed -n 's/^DOWNLOAD_KIT_SHA256=//p' "$RUNNER_TEMP/publish.log")
+          bytes=$(sed -n 's/^DOWNLOAD_KIT_BYTES=//p' "$RUNNER_TEMP/publish.log")
+          host=$(sed -n 's/^DOWNLOAD_KIT_HOST=//p' "$RUNNER_TEMP/publish.log")
           echo "KIT_URL=$url" >> "$GITHUB_OUTPUT"
           echo "KIT_SHA256=$sha" >> "$GITHUB_OUTPUT"
-          echo "KIT_BYTES=$size" >> "$GITHUB_OUTPUT"
+          echo "KIT_BYTES=$bytes" >> "$GITHUB_OUTPUT"
+          echo "KIT_STATUS=$status" >> "$GITHUB_OUTPUT"
+          if [[ $status != verified ]]; then
+            # The artifact still carries the kit; what is missing is a host that serves it, and that is said plainly.
+            {
+              echo '### The kit could not be published'
+              echo ''
+              echo "Every anonymous host refused or served a different file ($status). The kit is the artifact"
+              echo "\`LilyDesignKit-source.zip\` on this run, with SHA-256 \`$sha\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           {
             echo '### The kit, downloadable now'
             echo ''
             echo "**$url**"
             echo ''
-            echo "SHA-256 \`$sha\` — $size bytes, downloaded again and compared."
+            echo "SHA-256 \`$sha\` — $bytes bytes, on $host, downloaded again and compared."
             echo ''
             echo 'This is the provisional kit: extracted, adapted, installed and verified on a real official'
             echo 'checkout, and **not compiled**. The macOS job is the one that compiles it.'

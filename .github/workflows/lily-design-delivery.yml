@@ -255,48 +255,14 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          upload() {
-            local file=$1 label=$2 url="" sha size served attempt
-            if [[ ! -s $file ]]; then
-              echo "DOWNLOAD_${label}_STATUS=absent"
-              return 0
-            fi
-            sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
-            size=$(wc -c < "$file" | tr -d ' ')
-            for attempt in 1 2; do
-              url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
-                https://catbox.moe/user/api.php 2>/dev/null || true)
-              [[ $url == https://* ]] && break
-              url=""
-              sleep 5
-            done
-            if [[ -z $url ]]; then
-              url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
-                https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
-              [[ $url == https://* ]] || url=""
-            fi
-            if [[ -z $url ]]; then
-              echo "DOWNLOAD_${label}_STATUS=upload-failed"
-              return 0
-            fi
-            served="$RUNNER_TEMP/served-${label}"
-            if curl -sSL --max-time 1800 -o "$served" "$url" \
-               && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
-               && [[ $(shasum -a 256 "$served" | cut -d' ' -f1) == "$sha" ]]; then
-              echo "DOWNLOAD_${label}_STATUS=verified"
-            else
-              echo "DOWNLOAD_${label}_STATUS=served-differs"
-            fi
-            echo "DOWNLOAD_${label}_URL=$url"
-            echo "DOWNLOAD_${label}_SHA256=$sha"
-            echo "DOWNLOAD_${label}_BYTES=$size"
-          }
+          # The same publisher the Linux job uses: each host in turn, and every candidate downloaded again and
+          # compared before its link is printed.
           {
-            upload "$RUNNER_TEMP/LilyDesignKit-source.zip" "KIT"
-            upload "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" "IPA"
-            upload "$KIT/docs/extraction-manifest.json" "MANIFEST"
-            upload "$KIT/docs/adaptation-report.json" "ADAPTATION"
-            upload "$HOST/.lilydesign/install-report.json" "INSTALL"
+            bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/LilyDesignKit-source.zip" --label KIT
+            bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" --label IPA
+            bash "$KIT/scripts/publish-file.sh" --file "$KIT/docs/extraction-manifest.json" --label MANIFEST
+            bash "$KIT/scripts/publish-file.sh" --file "$KIT/docs/adaptation-report.json" --label ADAPTATION
+            bash "$KIT/scripts/publish-file.sh" --file "$HOST/.lilydesign/install-report.json" --label INSTALL
           } | tee "$RUNNER_TEMP/downloads.txt"
           { echo '### Downloads'; echo '```'; cat "$RUNNER_TEMP/downloads.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
