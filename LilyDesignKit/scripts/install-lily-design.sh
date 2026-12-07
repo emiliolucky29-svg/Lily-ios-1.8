@@ -83,6 +83,7 @@ count=$(grep -cF "$anchor" "$rootView" || true)
 
 step "Sorting the overlay against the host"
 report="$host/.lilydesign/install-report.json"
+mkdir -p "$(dirname "$report")"
 replaced=$(mktemp); added=$(mktemp); kept=$(mktemp)
 trap 'rm -f "$replaced" "$added" "$kept"' EXIT
 printf '[\n' > "$report"
@@ -125,7 +126,10 @@ replaceCount=$(wc -l < "$replaced" | tr -d ' ')
 addCount=$(wc -l < "$added" | tr -d ' ')
 printf '\n  ],\n  "designSource": ' >> "$report"
 shasum -a 256 "$here/docs/extraction-manifest.json" | cut -d' ' -f1 | sed 's/.*/"&"/' >> "$report"
-printf ',\n  "hostCommit": "%s",\n  "replaced": %s,\n  "added": %s\n}\n' "$hostCommit" "$replaceCount" "$addCount" >> "$report"
+printf ',\n  "hostCommit": "%s",\n  "replacedCount": %s,\n  "addedCount": %s\n}\n' "$hostCommit" "$replaceCount" "$addCount" >> "$report"
+
+# The array above is the replaced files; these say how many of each there were.
+perl -0pi -e 's/^\[\n/{\n  "replacedFiles": [\n/' "$report"
 
 echo "$replaceCount official files are replaced, $addCount are new"
 if [[ $replaceCount -gt 0 ]]; then

@@ -124,7 +124,7 @@ fi
 
 echo "== The official files it replaced are named"
 if [[ -f $host/.lilydesign/install-report.json ]]; then
-    replaced=$(jq '[.replaced] | length' "$host/.lilydesign/install-report.json" 2>/dev/null || echo 0)
+    replaced=$(jq '.replacedFiles | length' "$host/.lilydesign/install-report.json" 2>/dev/null || echo 0)
     pass "install-report.json names $replaced replaced official file(s) with their hashes"
 else
     fail "no .lilydesign/install-report.json: the replaced files are not recorded"

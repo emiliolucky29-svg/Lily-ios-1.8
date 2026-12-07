@@ -57,9 +57,9 @@ jq -n \
         extraction: $extracted,
         installation: {
             hostCommit: ($installed.hostCommit // null),
-            replacedOfficialFiles: ($installed.replaced // 0),
-            addedFiles: ($installed.added // 0),
-            replaced: ($installed.replaced // [])
+            replacedOfficialFiles: ($installed.replacedCount // 0),
+            addedFiles: ($installed.addedCount // 0),
+            replaced: ($installed.replacedFiles // [])
         },
         results: { tests: $tests, build: $build, ipa: (if $ipa == "" then null else $ipa end) },
         note: $note,
