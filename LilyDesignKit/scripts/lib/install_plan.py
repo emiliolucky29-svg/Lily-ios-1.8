@@ -403,6 +403,46 @@ def host_state(host, installed):
     return foreign
 
 
+def load_profiles(host_commit):
+    """The profile edits that apply to this host: `default`, and any keyed by its commit."""
+    path = os.path.join(KIT, "Integration", "profiles.json")
+    if not os.path.isfile(path):
+        return []
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        die("Integration/profiles.json is not valid JSON: %s" % error)
+    chosen = []
+    for entry in data.get("profiles", []):
+        if not isinstance(entry, dict):
+            die("Integration/profiles.json has an entry that is not an object")
+        for key in ("host", "file", "find", "replace", "why"):
+            if not isinstance(entry.get(key), str) or not entry.get(key):
+                die("Integration/profiles.json has an entry without %r" % key)
+        host_key = entry["host"]
+        if host_key == "default" or host_commit.startswith(host_key):
+            chosen.append(entry)
+    return chosen
+
+
+def apply_profile(text, relative, profiles, applied):
+    """The design's file with every profile edit that names it applied, in the order they are written."""
+    for entry in profiles:
+        if entry["file"] != relative:
+            continue
+        found = count(text, entry["find"])
+        expected = entry.get("count", 1)
+        if found != expected:
+            die(
+                "%s has %d of the text a profile replaces, and the kit expects %d. Either the host moved again, or the "
+                "profile no longer applies: read Integration/profiles.json (%r)."
+                % (relative, found, expected, entry["why"][:80])
+            )
+        text = text.replace(entry["find"], entry["replace"])
+        applied.append({"file": relative, "host": entry["host"], "why": entry["why"]})
+    return text
+
+
 def count(text, needle, skip_prefixed=False):
     """How often a literal occurs, optionally ignoring the ones the design's own prefix already marks."""
     total, start = 0, 0
@@ -566,6 +606,8 @@ def build_plan(host):
             "hostCommit": host_commit,
             "operations": [],
             "notInstalled": [{"path": path, "why": why} for path, why in not_installed.items()],
+            "hostMembersSettled": [],
+            "profiles": [],
             "counts": {"added": 0, "edited": 0, "replaced": 0, "notInstalled": len(not_installed)},
             "alreadyInstalled": True,
         }
@@ -583,6 +625,8 @@ def build_plan(host):
     collisions = []
     left_out = []
     settled = []
+    profiled = []
+    profiles = load_profiles(host_commit)
 
     for relative, _digest in records:
         if relative in not_installed:
@@ -599,6 +643,9 @@ def build_plan(host):
         resolved, dropped, kept, empty = resolve_host_members(text, own, host)
         if dropped or kept:
             settled.append({"file": relative, "dropped": dropped, "kept": kept})
+        # A profile edit is a version-specific correction, applied after the mechanical adaptation and
+        # recorded with the reason it exists, so the ZIP carries it and the report names it.
+        resolved = apply_profile(resolved, relative, profiles, profiled)
         if empty:
             left_out.append(
                 {
@@ -692,6 +739,7 @@ def build_plan(host):
         "operations": operations,
         "notInstalled": left_out,
         "hostMembersSettled": settled,
+        "profiles": profiled,
         "counts": {
             "added": sum(1 for o in operations if o["op"] == "add"),
             "edited": sum(1 for o in operations if o["op"] == "edit"),
@@ -798,6 +846,7 @@ def apply_plan(plan):
         "counts": plan["counts"],
         "notInstalled": plan.get("notInstalled", []),
         "hostMembersSettled": plan.get("hostMembersSettled", []),
+        "profiles": plan.get("profiles", []),
     }
     write_text(os.path.join(host, REPORT_PATH), json.dumps(report, indent=2) + "\n")
     print(

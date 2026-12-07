@@ -1,0 +1,29 @@
+{
+  "note": "Version-specific edits to the design's adapted files, for host changes the design's source cannot know about. Each names the exact text it replaces, how many times, and why. They are applied to Adapted/ on the way into the host, never to Overlay/, and every one that applies is recorded in the install plan and report. A profile keyed by a host commit applies only to that commit; `default` applies to every host.",
+  "profiles": [
+    {
+      "host": "default",
+      "file": "NowPlaying/MotionArtworkView.swift",
+      "find": "presentationActive && app.player.isPlaying && scenePhase == .active && !app.diagnostics.probe.pausesArtwork",
+      "replace": "presentationActive && app.player.isPlaying && scenePhase == .active",
+      "count": 1,
+      "why": "The design stopped the moving cover while the audio diagnostics played a route beside it, so a second AVPlayer never decoded next to the one being measured. The host has since removed the audio diagnostics altogether (App/Sources/Settings/AudioDiagnostic* is gone), so there is no such route and the condition was always true. Dropping it changes nothing that can happen on this host; the rest of the expression, which decides whether the cover plays, is the design's own."
+    },
+    {
+      "host": "default",
+      "file": "NowPlaying/NowPlayingScreen.swift",
+      "find": ".sheet(item: Binding { app.nowPlayingPicker } set: { app.nowPlayingPicker = $0 }) {",
+      "replace": ".sheet(item: Binding { app.nowPlayingSheet } set: { app.nowPlayingSheet = $0 }) {",
+      "count": 1,
+      "why": "The design opened its own playlist picker from Now Playing through AppModel.nowPlayingPicker. The host replaced that with nowPlayingSheet, one AppSheet shared by the picker, credits, versions, folders, imports and the rest, presented by RootView's own SheetContent. Pointing the design's binding at it keeps the sheet the design drew and gives every official sheet that opens from Now Playing a way to, which the design's own single-purpose picker could not."
+    },
+    {
+      "host": "default",
+      "file": "NowPlaying/NowPlayingScreen.swift",
+      "find": "DesignPlaylistPickerSheet(track: $0)",
+      "replace": "SheetContent(sheet: $0)",
+      "count": 1,
+      "why": "The body of that sheet, so it is the host's own content for whatever nowPlayingSheet holds, not a picker built for one Track. The design's appearance settings around it (its theme, colour scheme, tint and capped type size) are left exactly as they were."
+    }
+  ]
+}
