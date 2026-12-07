@@ -1,78 +1,67 @@
 #!/bin/bash
-# The one adaptation the design needs, applied mechanically.
+# The mechanical adaptation of the design's source, written to a tree of its own.
 #
-#   ./adapt-lily-design.sh            # rewrites the overlay in place
-#   ./adapt-lily-design.sh --check    # only reports whether it has been applied
+#   ./adapt-lily-design.sh            # writes Adapted/ from Overlay/, and reports what it changed
+#   ./adapt-lily-design.sh --check    # only reports whether Adapted/ is what Overlay/ adapts to
 #
 # Why it exists
 # -------------
-# The design's views read a `Theme` with two members the official one does not have — `home` and
-# `init(album: AlbumPalette)` — and read it from `\.theme`. The official `Theme` has members ours does not
-# (`accentGradient`, `greetingGradient`, `accentBlend`, `titleShade`), which official Home, Search and Settings use.
-# So the two cannot be one type in one module, and replacing the official file would break those screens.
+# Overlay/ is the design's own bytes, straight out of the checkpoint, and it is never edited. The design's files were
+# written as a replacement for the whole app: their types carry the names the official files carry (`Theme`,
+# `NowPlayingScreen`, `PlayerBar`, `PageScreen`, `LibraryScreen`, `TrackRow`, `Metrics`, `Icons`…). Compiled beside
+# the official sources — which is what an install into a current Lily has to do — those names collide, and replacing
+# the official files to make room for them is how the 0.2.0 kit silently took official code out of the build.
 #
-# The answer is a distinct name, which is a mechanical rename, not a redesign:
+# So each type the design declares at the top level of a file is given the design's own prefix, mechanically:
 #
-#   Theme        -> DesignTheme        the design's own colours, beside the official ones
-#   \.theme      -> \.designTheme      its environment key, beside the official `\.theme`
+#   struct Theme            ->  struct DesignTheme
+#   struct NowPlayingScreen ->  struct DesignNowPlayingScreen
+#   \.theme                 ->  \.designTheme
 #
-# and the removal of the two extensions our copy of the theme file repeats, because the official file already
-# declares them in the same module (`RGB.white`/`.black`/`mixed`/`darker` and `Color.init(rgb:)`).
+# Nothing else changes: no layout, no animation, no gesture, no colour, no number, no member. A name is a name.
 #
-# The overlay is copied from the checkpoint byte for byte first, and this runs on that copy, so the checkpoint stays
-# provably the app's own bytes and every difference from it is this script and nothing else.
+# The work is done by scripts/lib/adapt_overlay.py, on Swift tokens rather than on text, so a name inside a string or
+# a comment is left alone; and the report it writes (docs/design-diff.md's machine half) names every file, every name
+# it replaced and every symbol it removed, so the difference between Overlay/ and Adapted/ is auditable.
+#
+# Overlay/ and Adapted/ are two trees, never one: the immutable extraction stays the checkpoint's bytes.
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")/.." && pwd)
-overlay="$here/Overlay/App/Sources"
+overlay="$here/Overlay"
+adapted="$here/Adapted"
+report="$here/docs/adaptation-report.json"
 check=0
 [[ ${1:-} == --check ]] && check=1
 
-[[ -d $overlay ]] || { echo "adapt-lily-design: Overlay/ is missing; run extract-lily-design.sh first" >&2; exit 1; }
-
-changed=0
-pending=0
-while IFS= read -r -d '' file; do
-    # A file that still declares or reads the bare name has not been adapted.
-    if grep -qE '(^|[^A-Za-z])Theme([^A-Za-z]|$)|\\\.theme([^A-Za-z]|$)' "$file"; then
-        pending=$((pending + 1))
-        if [[ $check -eq 1 ]]; then
-            echo "  not adapted: ${file#"$here"/}"
-            continue
-        fi
-        # `Theme` as a whole word, but not `DesignTheme` and not the `theme` value itself.
-        perl -0pi -e 's/(?<![A-Za-z0-9_])Theme(?![A-Za-z0-9_])/DesignTheme/g' "$file"
-        # The environment key, which is lowercase.
-        perl -0pi -e 's/\\\.theme(?![A-Za-z0-9_])/\\\\.designTheme/g' "$file"
-        changed=$((changed + 1))
-    fi
-done < <(find "$overlay" -name '*.swift' -print0)
+[[ -d $overlay/App/Sources ]] \
+    || { echo "adapt-lily-design: Overlay/App/Sources is missing; run extract-lily-design.sh first" >&2; exit 1; }
+command -v python3 > /dev/null || { echo "adapt-lily-design: python3 is required" >&2; exit 1; }
 
 if [[ $check -eq 1 ]]; then
-    if [[ $pending -eq 0 ]]; then
-        echo "adapt-lily-design: the overlay carries the design's own names"
+    [[ -d $adapted/App/Sources ]] \
+        || { echo "adapt-lily-design: Adapted/ is missing: run adapt-lily-design.sh" >&2; exit 1; }
+    scratch=$(mktemp -d)
+    trap 'rm -rf "$scratch"' EXIT
+    python3 "$here/scripts/lib/adapt_overlay.py" "$overlay/App/Sources" "$scratch/App/Sources" "$scratch/report.json" > /dev/null
+    if diff -r -q "$scratch/App/Sources" "$adapted/App/Sources" > /dev/null 2>&1; then
+        echo "adapt-lily-design: Adapted/ is exactly what Overlay/ adapts to"
         exit 0
     fi
-    echo "adapt-lily-design: $pending file(s) still use the shared names"
+    diff -r -u "$scratch/App/Sources" "$adapted/App/Sources" | head -60 >&2 || true
+    echo "adapt-lily-design: Adapted/ is not what Overlay/ adapts to; run adapt-lily-design.sh" >&2
     exit 1
 fi
 
-# The theme file's repeated extensions: the official Theme.swift declares both, in the same module.
-themeFile="$overlay/Theme/Theme.swift"
-if [[ -f $themeFile ]]; then
-    if grep -q 'nonisolated extension RGB' "$themeFile"; then
-        # Everything from the RGB extension to the end is the official file's own, and is removed here rather than
-        # declared twice.
-        awk '/^nonisolated extension RGB \{/ { exit } { print }' "$themeFile" > "$themeFile.trimmed"
-        mv "$themeFile.trimmed" "$themeFile"
-        echo "adapt-lily-design: removed the RGB and Color extensions the official Theme.swift already declares"
-    fi
-    # Its environment key, under the design's own name.
-    if grep -q '@Entry var theme' "$themeFile"; then
-        perl -0pi -e 's/\@Entry var theme = /\@Entry var designTheme = /' "$themeFile"
-        echo "adapt-lily-design: the design's environment key is now \\.designTheme"
-    fi
-fi
+# Written into a directory of its own and moved into place, so a failed run never leaves half an adaptation behind.
+staging=$(mktemp -d)
+trap 'rm -rf "$staging"' EXIT
+python3 "$here/scripts/lib/adapt_overlay.py" "$overlay/App/Sources" "$staging/App/Sources" "$staging/report.json"
+mkdir -p "$here/docs"
+cp "$staging/report.json" "$report"
+rm -rf "$adapted"
+mkdir -p "$adapted"
+mv "$staging/App/Sources" "$adapted/App/Sources"
 
-echo "adapt-lily-design: $changed file(s) now use DesignTheme and \\.designTheme"
-echo "  nothing else was touched: no layout, no animation, no gesture, no number"
+echo "adapt-lily-design: Overlay/ is untouched; Adapted/ holds the design's names"
+echo "  every name it replaced, and every symbol it removed, is in docs/adaptation-report.json"

@@ -21,6 +21,12 @@ done
 
 [[ -f $here/docs/extraction-manifest.json ]] \
     || { echo "package-lily-design: docs/extraction-manifest.json is missing; run scripts/extract-lily-design.sh first" >&2; exit 1; }
+[[ -f $here/docs/adaptation-report.json ]] \
+    || { echo "package-lily-design: docs/adaptation-report.json is missing; run scripts/adapt-lily-design.sh first" >&2; exit 1; }
+[[ -d $here/Adapted/App/Sources ]] \
+    || { echo "package-lily-design: Adapted/ is missing; run scripts/adapt-lily-design.sh first" >&2; exit 1; }
+[[ -f $here/Integration/composition.json ]] \
+    || { echo "package-lily-design: Integration/composition.json is missing" >&2; exit 1; }
 [[ -f $here/Integration/LilyHostAdapter/LilyDesignBridge.swift ]] \
     || { echo "package-lily-design: the host adapter is missing" >&2; exit 1; }
 

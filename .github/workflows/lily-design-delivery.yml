@@ -1,15 +1,27 @@
-# Integrates LilyDesignKit into a fresh official Lily, compiles it, and hands the results back as download links.
+# Installs LilyDesignKit into a clean checkout of the official Lily, compiles it, and hands the results back as
+# download links.
 #
-# Runs on a push to an integration branch, because a workflow_dispatch cannot be started from where this was written.
-# It publishes nothing to GitHub: no release, no tag, no push. The two files it makes — the kit's ZIP and, when the
-# build passed, an unsigned IPA — go to a temporary public host so they can be fetched without an account, and each is
-# downloaded again and compared by SHA-256 before its link is printed.
+# It runs on a push to an integration branch, because a workflow_dispatch cannot be started from here.
+#
+# It publishes nothing to GitHub: no release, no tag. The files it makes — the kit's ZIP, the unsigned IPA and the
+# reports — go to a temporary public host so they can be fetched without an account, and each is downloaded again and
+# compared by SHA-256 before its link is printed. The links and the compiler errors are recorded on one delivery
+# branch, which can be read even when a run's summary cannot.
+#
+# The dry run has to leave the host untouched, and the second install has to change nothing: both are measured here,
+# not promised. The ZIP is packed only after all of it passed, then unpacked into a directory of its own and installed
+# into a second, fresh checkout, which must build.
 name: Lily design delivery
 
 on:
   push:
     branches: ['integration/**']
   workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: The official Lily commit, branch or tag to install into
+        required: false
+        default: main
 
 permissions:
   contents: read
@@ -29,17 +41,15 @@ env:
   SCHEME: Lily
   KIT: LilyDesignKit
   HOST: host
-  # The commit our design is read from, and the official version it is integrated into.
-  DESIGN_REF: 0d9bbf8
-  UPSTREAM_REF: main
+  DESIGN_REF: 0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0
+  UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+  OFFICIAL: https://github.com/Visxoz/Lily-ios.git
 
 jobs:
   deliver:
     name: Integrate, build, deliver
     runs-on: xcode-27
-    timeout-minutes: 120
-    # Write, only so the run can record its own result and download links on one delivery branch. It never touches
-    # main, never tags and never releases.
+    timeout-minutes: 180
     permissions:
       contents: write
     steps:
@@ -49,19 +59,27 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
 
-      - name: Record the commits this run is about
+      - name: Record the commits this run is about, and clone the official checkout
         id: refs
         run: |
           set -euo pipefail
           design=$(git rev-parse --verify "$DESIGN_REF^{commit}")
           echo "design=$design" >> "$GITHUB_OUTPUT"
           echo "design ${design:0:12}: $(git log -1 --format=%s "$design")"
-          git clone --quiet --filter=blob:none https://github.com/Visxoz/Lily-ios.git "$HOST"
-          upstream=$(git -C "$HOST" rev-parse --verify "$UPSTREAM_REF^{commit}")
-          git -C "$HOST" checkout --quiet "$upstream"
+          git clone --quiet "$OFFICIAL" "$HOST"
+          git -C "$HOST" checkout --quiet "$UPSTREAM_REF"
+          upstream=$(git -C "$HOST" rev-parse HEAD)
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
-          echo "upstream ${upstream:0:12}: $(git -C "$HOST" log -1 --format=%s)"
+          echo "upstream ${upstream:0:12}: $(git -C "$HOST" log -1 --format=%s "$upstream")"
           echo "kit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Commits'
+            echo '```'
+            echo "design   ${design:0:12}"
+            echo "official ${upstream:0:12}"
+            echo "kit      $(git rev-parse HEAD | cut -c1-12)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Check the toolchain
         run: |
@@ -70,57 +88,64 @@ jobs:
             echo "::error::Xcode $XCODE_VERSION is not at $DEVELOPER_DIR: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')"
             exit 1
           fi
-          xcodebuild -version
-          swift --version
-          echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
           {
             echo '### Toolchain'
             echo '```'
-            xcodebuild -version; swift --version
+            xcodebuild -version
+            swift --version
             echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Extract the design from our checkpoint
+      - name: Extract the design from the checkpoint, and verify the copy
         run: |
           set -euo pipefail
           bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" 2>&1 | tee "$RUNNER_TEMP/extract.log"
-          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" --check 2>&1 | tee "$RUNNER_TEMP/verify-copy.log"
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" --check 2>&1 \
+            | tee "$RUNNER_TEMP/extract-check.log"
           count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
           echo "**$count files** extracted from the checkpoint and verified against their blobs." >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Package the kit, before anything adapts it
-        run: |
-          set -euo pipefail
-          # Packed here, while the overlay is still the design's own bytes, so the ZIP and the manifest describe the
-          # same files. The installer applies the one adaptation afterwards; the ZIP does not carry both versions.
-          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
-            | tee "$RUNNER_TEMP/package.log"
-
-      - name: Adapt the design's names, and inventory it
+      - name: Adapt the design's names into a tree of their own
         run: |
           set -euo pipefail
           bash "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
           bash "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
-          bash "$KIT/scripts/inventory-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" \
-            --base "$(git -C "$HOST" rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/inventory.log" || true
           { echo '### Adaptation'; echo '```'; cat "$RUNNER_TEMP/adapt.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Install into the official checkout
+      - name: Plan the install, without writing anything
+        id: plan
+        run: |
+          set -euo pipefail
+          before=$(git -C "$HOST" status --porcelain=v1 -z --untracked-files=all | shasum -a 256 | cut -d' ' -f1)
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" --dry-run \
+            --plan-out "$RUNNER_TEMP/install-plan.json" 2>&1 | tee "$RUNNER_TEMP/plan.log"
+          after=$(git -C "$HOST" status --porcelain=v1 -z --untracked-files=all | shasum -a 256 | cut -d' ' -f1)
+          if [[ $before != "$after" ]]; then
+            echo "::error::the dry run changed the host: $before became $after"
+            exit 1
+          fi
+          echo "dry run: the host is unchanged" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install into the official checkout, and verify it
+        id: install
         run: |
           set -euo pipefail
           bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
-          { echo '### Install'; echo '```'; sed -n '/Sorting the overlay/,$p' "$RUNNER_TEMP/install.log" | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          bash "$KIT/scripts/verify-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          { echo '### Install'; echo '```'; tail -40 "$RUNNER_TEMP/install.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: What each replaced official file had, and ours does not
-        if: always()
+      - name: Install a second time, which must change nothing
         run: |
           set -euo pipefail
-          # Every replaced file is compared with the official version it displaced, declaration by declaration, so a
-          # dropped capability is named rather than assumed absent.
-          bash "$KIT/scripts/compare-replaced-files.sh" --host "$PWD/$HOST" \
-            --out "$RUNNER_TEMP/replaced-files.json" 2>&1 | tee "$RUNNER_TEMP/compare.log" || true
-          { echo '### Replaced official files'; echo '```'; head -100 "$RUNNER_TEMP/compare.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          before=$(cd "$HOST" && find App/Sources -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install-again.log"
+          after=$(cd "$HOST" && find App/Sources -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          if [[ $before != "$after" ]]; then
+            echo "::error::a second install changed the host"
+            exit 1
+          fi
+          echo "a second install changed nothing" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The kit's own tests
         id: kit_tests
@@ -153,19 +178,17 @@ jobs:
             ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
             SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
             build -quiet > "$RUNNER_TEMP/build.log" 2>&1 || true
-          # The errors alone, compact, so the log is readable: a compiler error names the file, the line and the type.
-          grep -E '(error|warning): ' "$RUNNER_TEMP/build.log" | sed 's|'"$PWD"'/||' | sort -u | head -200 \
+          grep -E '(error|warning): ' "$RUNNER_TEMP/build.log" | sed "s|$PWD/||" | sort -u | head -300 \
             > "$RUNNER_TEMP/errors.txt" || true
           total=$(grep -cE 'error: ' "$RUNNER_TEMP/build.log" || true)
-          echo "compiler errors: $total"
-          echo "compiler errors: $total" >> "$GITHUB_STEP_SUMMARY"
+          echo "compiler errors: $total" | tee -a "$GITHUB_STEP_SUMMARY"
           if [[ $total -eq 0 ]] && grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log"; then
-            echo '### Build' >> "$GITHUB_STEP_SUMMARY"; echo 'BUILD SUCCEEDED' >> "$GITHUB_STEP_SUMMARY"
+            echo 'BUILD SUCCEEDED' >> "$GITHUB_STEP_SUMMARY"
           else
             {
               echo '### Build: the first errors'
               echo '```'
-              head -60 "$RUNNER_TEMP/errors.txt"
+              head -80 "$RUNNER_TEMP/errors.txt"
               echo '```'
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
@@ -182,44 +205,58 @@ jobs:
           ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-Unsigned.ipa > Lily-Custom-Unsigned.ipa.sha256 )
           echo "result=passed" >> "$GITHUB_OUTPUT"
 
-      - name: Write the compatibility report
-        if: always()
-        env:
-          DESIGN: ${{ steps.refs.outputs.design }}
-          UPSTREAM: ${{ steps.refs.outputs.upstream }}
-          KIT_COMMIT: ${{ steps.refs.outputs.kit }}
+      - name: Pack the kit, after every fix above
+        id: pack
         run: |
           set -euo pipefail
-          bash "$KIT/scripts/report-compatibility.sh" \
-            --host "$PWD/$HOST" \
-            --out "$RUNNER_TEMP/compatibility-report.json" \
-            --design "$DESIGN" --upstream "$UPSTREAM" --kit "$KIT_COMMIT" \
-            --tests "kit: ${{ steps.kit_tests.outcome }}, official: ${{ steps.host_tests.outcome }}" \
-            --build "${{ steps.build.outcome }}" \
-            --note "Integrated on GitHub Actions into the official checkout at ${UPSTREAM:0:12}." || true
-          if [[ -f $RUNNER_TEMP/compatibility-report.json ]]; then
-            { echo '### Compatibility'; echo '```json'; cat "$RUNNER_TEMP/compatibility-report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
-          fi
+          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+            2>&1 | tee "$RUNNER_TEMP/package.log"
+
+      - name: The ZIP's gate, from the ZIP itself into a second clean checkout
+        id: zip_gate
+        continue-on-error: true
+        env:
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/gate"
+          rm -rf "$scratch"
+          mkdir -p "$scratch"
+          unzip -q "$RUNNER_TEMP/LilyDesignKit-source.zip" -d "$scratch"
+          kit="$scratch/$(basename "$KIT")"
+          git clone --quiet "$OFFICIAL" "$scratch/host"
+          git -C "$scratch/host" checkout --quiet "$UPSTREAM"
+          bash "$kit/scripts/install-lily-design.sh" --host "$scratch/host" 2>&1 | tee "$RUNNER_TEMP/gate-install.log"
+          bash "$kit/scripts/verify-lily-design.sh" --host "$scratch/host" 2>&1 | tee -a "$RUNNER_TEMP/gate-install.log"
+          cd "$scratch/host"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$scratch/DerivedData" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            build -quiet > "$RUNNER_TEMP/gate-build.log" 2>&1
+          echo "gate: the ZIP installs into a fresh checkout and builds" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the files to a temporary host, and prove each link serves them
         if: always()
         run: |
           set -euo pipefail
           upload() {
-            local file=$1 label=$2 url="" sha size served
-            [[ -s $file ]] || { echo "DOWNLOAD_${label}_STATUS=absent"; return 0; }
+            local file=$1 label=$2 url="" sha size served attempt
+            if [[ ! -s $file ]]; then
+              echo "DOWNLOAD_${label}_STATUS=absent"
+              return 0
+            fi
             sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
             size=$(wc -c < "$file" | tr -d ' ')
-            # catbox keeps a file indefinitely and needs no account; litterbox is the 72-hour fallback, tmpfiles the last.
             for attempt in 1 2; do
-              url=$(curl -sS --max-time 900 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
+              url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
                 https://catbox.moe/user/api.php 2>/dev/null || true)
               [[ $url == https://* ]] && break
               url=""
               sleep 5
             done
             if [[ -z $url ]]; then
-              url=$(curl -sS --max-time 900 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
+              url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
                 https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
               [[ $url == https://* ]] || url=""
             fi
@@ -227,7 +264,6 @@ jobs:
               echo "DOWNLOAD_${label}_STATUS=upload-failed"
               return 0
             fi
-            # Fetch it back and compare: a link nobody has checked is not a delivery.
             served="$RUNNER_TEMP/served-${label}"
             if curl -sSL --max-time 1800 -o "$served" "$url" \
                && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
@@ -243,8 +279,9 @@ jobs:
           {
             upload "$RUNNER_TEMP/LilyDesignKit-source.zip" "KIT"
             upload "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" "IPA"
-            upload "$RUNNER_TEMP/compatibility-report.json" "REPORT"
             upload "$KIT/docs/extraction-manifest.json" "MANIFEST"
+            upload "$KIT/docs/adaptation-report.json" "ADAPTATION"
+            upload "$HOST/.lilydesign/install-report.json" "INSTALL"
           } | tee "$RUNNER_TEMP/downloads.txt"
           { echo '### Downloads'; echo '```'; cat "$RUNNER_TEMP/downloads.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
@@ -256,8 +293,7 @@ jobs:
           path: |
             ${{ runner.temp }}/LilyDesignKit-source.zip
             ${{ runner.temp }}/Lily-Custom-Unsigned.ipa
-            ${{ runner.temp }}/compatibility-report.json
-            ${{ runner.temp }}/replaced-files.json
+            ${{ runner.temp }}/install-plan.json
             ${{ runner.temp }}/downloads.txt
             ${{ runner.temp }}/errors.txt
             ${{ runner.temp }}/*.log
@@ -274,13 +310,14 @@ jobs:
           HOST_TESTS: ${{ steps.host_tests.outcome }}
           LINT: ${{ steps.lint.outcome }}
           IPA: ${{ steps.ipa.outcome }}
+          GATE: ${{ steps.zip_gate.outcome }}
         run: |
           set -euo pipefail
           at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           mkdir -p "$RUNNER_TEMP/record"
           errors='[]'
           if [[ -s $RUNNER_TEMP/errors.txt ]]; then
-            errors=$(head -120 "$RUNNER_TEMP/errors.txt" | jq -Rsc 'split("\n") | map(select(length > 0))')
+            errors=$(head -150 "$RUNNER_TEMP/errors.txt" | jq -Rsc 'split("\n") | map(select(length > 0))')
           fi
           downloads='{}'
           if [[ -s $RUNNER_TEMP/downloads.txt ]]; then
@@ -290,19 +327,23 @@ jobs:
               /^DOWNLOAD_(.*)_STATUS=/  { st[$1]  = substr($0, index($0, "=") + 1) }
               END {
                 for (k in url) {
-                  label = k; gsub(/^DOWNLOAD_|_URL$/, "", label)
+                  label = k
+                  gsub(/^DOWNLOAD_|_URL$/, "", label)
                   printf "%s\t%s\t%s\t%s\n", label, url[k], sha[k], st[k]
                 }
-              }' "$RUNNER_TEMP/downloads.txt" | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
+              }' "$RUNNER_TEMP/downloads.txt" \
+              | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
           fi
           jq -n \
             --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$at" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
-            --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" --arg ipa "${IPA:-not run}" \
+            --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" \
+            --arg ipa "${IPA:-not run}" --arg gate "${GATE:-not run}" \
             --argjson downloads "$downloads" --argjson errors "$errors" \
             '{at: $at, run: $run, designSource: $design, upstream: $upstream,
-              outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint, ipa: $ipa},
+              outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint,
+                         ipa: $ipa, zipGate: $gate},
               downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
           cd "$RUNNER_TEMP/record"
           git init --quiet
@@ -310,7 +351,6 @@ jobs:
           git config user.email "noreply@github.com"
           git add links.json
           git commit --quiet -m "Delivery for ${UPSTREAM:0:12} at $at"
-          # The checkout runs without persisted credentials, so the token goes in the URL for this one push.
           git push --quiet --force \
             "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
             HEAD:refs/heads/lilydesign-delivery

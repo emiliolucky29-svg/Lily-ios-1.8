@@ -1,0 +1,78 @@
+{
+  "note": "The official files the design is composed into, and the exact edits made there. Every entry names the text it expects to find and how many times, so an upstream change stops the install instead of editing the wrong place. No official file is replaced: the design's own files are added under App/Sources/LilyDesign with the design's own type names, and the host keeps every file, every name and every capability it has.",
+  "project": [],
+  "anchors": [
+    {
+      "id": "root-design-theme",
+      "file": "App/Sources/Shell/RootView.swift",
+      "kind": "insert-after-line",
+      "anchor": ".environment(\\.theme, app.theme)",
+      "insert": ".environment(\\.designTheme, app.designTheme)",
+      "count": 1,
+      "why": "The design's screens read their own theme key. `\\.theme`, and every official screen reading it, is untouched."
+    },
+    {
+      "id": "root-now-playing",
+      "file": "App/Sources/Shell/RootView.swift",
+      "kind": "replace",
+      "anchor": "NowPlayingScreen()",
+      "replacement": "DesignNowPlayingScreen()",
+      "count": 1,
+      "why": "Now Playing is presented from SheetContent; the design's player takes that one presentation. The official screen stays compiled and reachable from Settings, which previews it."
+    },
+    {
+      "id": "root-pages",
+      "file": "App/Sources/Shell/RootView.swift",
+      "kind": "replace",
+      "anchor": "PageScreen(route:",
+      "replacement": "DesignPageScreen(route:",
+      "count": 2,
+      "why": "Home and Explore are PageScreens built in RootView; the design's page view draws them."
+    },
+    {
+      "id": "tab-pages",
+      "file": "App/Sources/Shell/TabRoot.swift",
+      "kind": "replace",
+      "anchor": "PageScreen(route: route)",
+      "replacement": "DesignPageScreen(route: route)",
+      "count": 1,
+      "why": "The default route destination. Replay, Your files, Release Radar, folders and local playlists keep their own official cases above it, so the host's newest screens stay untouched and reachable."
+    },
+    {
+      "id": "tab-library",
+      "file": "App/Sources/Shell/TabRoot.swift",
+      "kind": "replace",
+      "anchor": "LibraryScreen()",
+      "replacement": "DesignLibraryScreen()",
+      "count": 1,
+      "why": "Library's tab, drawn by the design's own screen."
+    },
+    {
+      "id": "tab-history",
+      "file": "App/Sources/Shell/TabRoot.swift",
+      "kind": "replace",
+      "anchor": "HistoryScreen()",
+      "replacement": "DesignHistoryScreen()",
+      "count": 1,
+      "why": "History's tab, drawn by the design's own screen."
+    },
+    {
+      "id": "tab-downloads",
+      "file": "App/Sources/Shell/TabRoot.swift",
+      "kind": "replace",
+      "anchor": "DownloadsScreen()",
+      "replacement": "DesignDownloadsScreen()",
+      "count": 1,
+      "why": "The Downloads route, drawn by the design's own screen."
+    },
+    {
+      "id": "tab-mini-player",
+      "file": "App/Sources/Shell/TabRoot.swift",
+      "kind": "replace",
+      "anchor": "MiniPlayer(tab: tab, transition: transition)",
+      "replacement": "DesignMiniPlayer(tab: tab, transition: transition)",
+      "count": 1,
+      "why": "The capsule at the foot of every tab, and the source the Now Playing zoom grows from. The design's MiniPlayer declares the same `shown(on:in:)` and `room` the host's BarRoom reads."
+    }
+  ]
+}
