@@ -13,8 +13,8 @@ scripts and the workflow below exist: they do the work on a machine that can.
 |---|---|---|
 | the design's source is recoverable | `git_commit` of the whole working tree | **passed**: `0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0` |
 | the design's source is the app's, unedited | the checkpoint contains every file as found, unmodified | **passed**: no file was edited before committing |
-| files copied so far are byte-identical | `move_file` with `copy`, which copies bytes without reading them | **passed** for the 60 files under `Overlay/` |
-| the remaining files are copied identically | `scripts/extract-lily-design.sh`, `git show` per file | **not run**: needs a shell |
+| files copied so far are byte-identical | `move_file` with `copy`, which copies bytes without reading them | **passed** for all 91 files under `Overlay/` |
+| the copied files match the commit | `scripts/extract-lily-design.sh --check`, `git show` per file | **not run**: needs a shell |
 | the package resolves and its tests pass | `swift test` in `LilyDesignKit` | **not run**: needs a Swift toolchain |
 | the views compile against a host | `xcodebuild`, through `.github/workflows/build-lily-design.yml` | **not run**: needs Xcode 27.2 |
 | the installer is idempotent | `scripts/install-lily-design.sh` twice, then `git status` | **not run**: needs a shell |
@@ -58,9 +58,11 @@ These are written and **not yet run**. They are the checks I would want first on
 
 ## Open, and why
 
-1. **The overlay is not complete.** 60 of roughly 120 files are in place; the rest are listed in `manifest/files.tsv`
-   and are copied by `scripts/extract-lily-design.sh`. I could not run a shell, and hand-transcribing the remaining
-   ~12,000 lines would violate the one rule this whole task rests on. Run the script once.
+1. **The provenance record does not exist yet.** The overlay itself is complete: all 91 Swift files of
+   `App/Sources/{Theme,Components,NowPlaying,Pages,Library}` are in place, copied with a byte copy rather than retyped.
+   What is missing is `docs/extraction-manifest.json`, which only `scripts/extract-lily-design.sh` can write, because
+   it needs the blob hash and SHA-256 of each file from git. Until it exists, `package-lily-design.sh` refuses to pack
+   the kit — which is the behaviour I want, not an oversight. Run the script once.
 2. **The package has not been compiled.** `LilyDesign` imports SwiftUI; `DesignModel`, `Theme` and the support types are
    written against the contracts and should build, but "should" is not "did".
 3. **The adapter has not been compiled, and is not finished.** `LilyDesignBridge` compiles against `AppModel` as it

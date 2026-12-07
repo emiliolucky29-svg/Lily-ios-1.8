@@ -31,9 +31,9 @@
     "note": "Neither exists yet: the ZIP is produced by scripts/package-lily-design.sh, which has not been run because there is no shell here. No XCFramework is produced, and none is planned."
   },
   "limitations": [
-    "The overlay is incomplete: 60 of roughly 120 files are copied; scripts/extract-lily-design.sh copies the rest from the design commit.",
     "Nothing has been compiled, tested, run or compared visually.",
+    "docs/extraction-manifest.json does not exist yet: scripts/extract-lily-design.sh writes it from git, and until it does, scripts/package-lily-design.sh refuses to pack the kit.",
     "The host adapter's page and library actions are marked TODO(host): they need a PageModel per route, which AppModel does not hold.",
-    "One naming decision is open: the design's Theme and the host's Theme are one name in one module. See docs/integration-points.md."
+    "The overlay replaces the host's Theme, Components, NowPlaying, Pages and Library directories, so the official Home, Search and Settings screens draw with our Theme and components. That is a decision to make before the first build; see docs/integration-points.md."
   ]
 }
