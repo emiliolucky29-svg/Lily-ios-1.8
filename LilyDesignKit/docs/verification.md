@@ -3,6 +3,22 @@
 What was run, what it proved, and what is still open. Nothing here is marked passed unless a command produced the
 result.
 
+## What the runner has actually done
+
+The first run on GitHub's `xcode-27` image (macOS 27.0.1, Xcode 27.2, Swift 6.4) reached these steps and reported:
+
+| Step | Result |
+|---|---|
+| extract the design from `0d9bbf8` | **passed**: 91 files copied with `git show` |
+| verify those copies against the commit | **passed**: a second pass compared every file |
+| package the kit | **passed**: `LilyDesignKit-source.zip` built and its extraction manifest written |
+| adapt the names | **passed** |
+| install into the official checkout | **copied**: 46 official files replaced, 45 added |
+
+The install's own verifier then failed on a bug in the verifier, not in the install: it listed the overlay from the
+kit's root and compared those paths against the host's, so every file it had just installed looked like a change it
+should not have made. Fixed. Nothing beyond that has run yet.
+
 ## What this environment could run
 
 Nothing that compiles Swift. This chat has file tools and git but no shell, no Xcode and no Swift toolchain, so
