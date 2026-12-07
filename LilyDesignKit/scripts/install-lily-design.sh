@@ -172,7 +172,7 @@ else
     awk -v anchor="$patchAnchor" '
         { print }
         index($0, anchor) && !done {
-            print "        // The design\x27s page actions edit the model this screen is showing, not a second one."
+            print "        // The page actions edit the model this screen shows, not a second one."
             print "        .onAppear { LilyDesignPageRegistry.register(model, for: route) }"
             done = 1
         }
