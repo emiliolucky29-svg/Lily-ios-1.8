@@ -264,6 +264,26 @@ MEMBER_START = re.compile(
     re.MULTILINE,
 )
 
+# A type the file declares itself, with the attributes and modifiers Swift puts before it: `@Observable
+# final class`, `private struct`, `nonisolated enum`. A file's own declarations are what make it worth
+# installing; a file whose every member belongs to a type the host owns is not.
+OWN_TYPE = re.compile(
+    r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:public|internal|package|private|fileprivate|final|nonisolated|indirect|open)[ \t]+)*"
+    r"(?:struct|class|enum|protocol|actor|typealias)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+
+
+def declared_types(text):
+    """Every type the file declares at its own top level, with its attributes and modifiers allowed for."""
+    depths, _mask = _depths(text)
+    names = set()
+    for match in OWN_TYPE.finditer(text):
+        if depths[match.start(1)] == 0:
+            names.add(match.group(1))
+    return names
+
 
 def resolve_host_members(text, own_types, host):
     """Drops the members a file adds to the host's own types that the host already declares.
@@ -339,9 +359,10 @@ def resolve_host_members(text, own_types, host):
     for start, end in sorted(cuts, reverse=True):
         text = text[:start] + text[end:]
     text = re.sub(r"\n{3,}", "\n\n", text)
-    # A file that declared nothing of its own and now has no extension left declares nothing at all: the
-    # host's own copy of it is the one in the build.
-    empty = not own_types and "extension " not in text
+    # A file is worth installing when it declares a type of its own, or when it adds a member to one of
+    # the host's types that the host does not have. Only a file with neither is left to the host's own
+    # copy: anything else would either lose the design's code or declare the same member twice.
+    empty = not own_types and not kept
     return text, dropped, kept, empty
 
 
@@ -441,6 +462,21 @@ def apply_profile(text, relative, profiles, applied):
         text = text.replace(entry["find"], entry["replace"])
         applied.append({"file": relative, "host": entry["host"], "why": entry["why"]})
     return text
+
+
+def install_path(relative):
+    """Where a design file goes, under the design's own directory and with the design's own file name.
+
+    The directory keeps the host's tree untouched. The file's base name matters too: Swift writes one
+    `.stringsdata` per source file, named after it, so two files of the same base name in one target make
+    Xcode fail with "Multiple commands produce …". The design's files keep the host's names — `ArtworkView`,
+    `Theme`, `NowPlayingScreen` — so the file is prefixed as well, which is the same mechanical rename the
+    types already get, applied to the name of the file that holds them.
+    """
+    folder, _, name = relative.rpartition("/")
+    stem, dot, extension = name.rpartition(".")
+    prefixed = DESIGN_PREFIX + stem + dot + extension
+    return "App/Sources/LilyDesign/" + (folder + "/" if folder else "") + prefixed
 
 
 def count(text, needle, skip_prefixed=False):
@@ -639,7 +675,7 @@ def build_plan(host):
         # a design file left out because the host has an identical copy would leave the design's other files
         # referring to a Design… type that nothing declares.
         text = read_text(os.path.join(adapted_root, relative))
-        own = set(re.findall(r"^\s*(?:(?:public|internal|final|nonisolated|package)\s+)*(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE))
+        own = declared_types(text)
         resolved, dropped, kept, empty = resolve_host_members(text, own, host)
         if dropped or kept:
             settled.append({"file": relative, "dropped": dropped, "kept": kept})
@@ -657,7 +693,7 @@ def build_plan(host):
             continue
         # The design's own directory: no path of the host's is written, so no official file can be displaced by a
         # file that happens to share its name.
-        target = "App/Sources/LilyDesign/" + relative
+        target = install_path(relative)
         if os.path.exists(os.path.join(host, target)):
             collisions.append(target)
             continue
@@ -915,12 +951,12 @@ def verify(host):
     written = {record["path"] for record in report["files"] if record["kind"] == "add"}
     for record in report.get("notInstalled", []):
         check(
-            not os.path.exists(os.path.join(host, "App/Sources/LilyDesign", record["path"])),
+            not os.path.exists(os.path.join(host, install_path(record["path"]))),
             "%s is not in the build, as the plan said" % record["path"],
         )
     for entry in adaptation.get("notAdapted", []):
         check(
-            not os.path.exists(os.path.join(host, "App/Sources/LilyDesign", entry["file"])),
+            not os.path.exists(os.path.join(host, install_path(entry["file"]))),
             "%s is not in the build: %s" % (entry["file"], entry["why"][:60]),
         )
 

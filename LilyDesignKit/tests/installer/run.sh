@@ -216,7 +216,9 @@ fi
 [[ $status -eq 0 ]] && ok "the verifier passed"
 
 note "The verifier fails when a design file is edited by hand"
-echo "// a change nobody recorded" >> "$host/App/Sources/LilyDesign/NowPlaying/NowPlayingScreen.swift"
+# The installed file keeps the design's own base name under the design's prefix, so no host file of the
+# same name shares its .stringsdata output.
+echo "// a change nobody recorded" >> "$host/App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift"
 output=$(bash "$here/scripts/verify-lily-design.sh" --host "$host" 2>&1)
 status=$?
 [[ $status -ne 0 ]] && ok "an edited design file is caught" || bad "an edited design file passed verification"
@@ -259,7 +261,7 @@ note "A path the design would occupy is refused"
 host="$work/collision"
 fixture "$host"
 mkdir -p "$host/App/Sources/LilyDesign/NowPlaying"
-printf '// already here\n' > "$host/App/Sources/LilyDesign/NowPlaying/NowPlayingScreen.swift"
+printf '// already here\n' > "$host/App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift"
 git -C "$host" add -A
 git -C "$host" commit --quiet -m "something already at the design's path"
 before=$(state "$host")
