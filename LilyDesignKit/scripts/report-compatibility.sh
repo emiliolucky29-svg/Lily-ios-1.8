@@ -38,7 +38,7 @@ if [[ -f $here/docs/extraction-manifest.json ]]; then
 fi
 
 jq -n \
-    --arg kitVersion "$(sed -n 's/.*"version": "\([^"]*\)".*/\1/p' "$here/docs/compatibility.json" | head -1)" \
+    --arg kitVersion "$(sed -n 's/.*"kitVersion": "\([^"]*\)".*/\1/p' "$here/docs/compatibility.json" | head -1)" \
     --arg design "$design" \
     --arg upstream "$upstream" \
     --arg kit "$kit" \

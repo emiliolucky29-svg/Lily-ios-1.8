@@ -24,7 +24,7 @@ the connections that make it run on the official app's services.
 | `Integration/LilyHostAdapter` | the bridge compiled inside the host target, and the composition point |
 | `manifest/files.tsv` | what is extracted, and what is only named |
 | `scripts/` | extract, install, verify, sync and package |
-| `docs/` | architecture, integration points, coverage, verification, update guide |
+| `docs/` | architecture, integration points, coverage, verification, the file counts, the update guide |
 
 ## Installing into a clean Lily
 
@@ -34,7 +34,12 @@ The whole thing runs on GitHub, from the Actions tab, with no Mac and no termina
 2. **upstream ref** — the official commit, branch or tag to build against (`main`, `v1.0.7`, `0df8ed6`).
 3. **design ref** — our checkpoint (`0d9bbf8`), the commit the design is read from.
 4. Run it. It clones the official app fresh, extracts the design from the checkpoint, verifies every file byte for byte,
-   installs, runs both test suites, builds, and leaves the downloads on the run's summary.
+   installs, lints, runs both test suites, builds with the official CI's own invocations, and packages an unsigned
+   reference IPA. Everything lands on the run's page as downloads:
+
+   - **LilyDesignKit-source** — the kit's ZIP with its `.sha256`, the compatibility report, and every log.
+   - **Lily-Custom-Unsigned** — the app with the design in it, unsigned, with its checksum. Sign it with AltStore,
+     SideStore or Feather to install it.
 
 Or by hand, on a machine with a shell:
 
