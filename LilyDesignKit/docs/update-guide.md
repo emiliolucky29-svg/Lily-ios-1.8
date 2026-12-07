@@ -39,17 +39,23 @@ git checkout -b integration/1.0.8-<sha> upstream/main
 
 `main` stays as it is until the update is approved. If anything goes wrong, the branch is deleted and nothing was lost.
 
+Or skip the branch entirely and use the workflow, which does the same in a fresh clone:
+
+> Actions ▸ **Build Custom Lily** ▸ Run workflow, **upstream ref** = the commit or tag, **design ref** = `0d9bbf8`.
+
 ## 4. Install the same kit
 
 ```sh
 LilyDesignKit/scripts/extract-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8 --check
+LilyDesignKit/scripts/inventory-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --dry-run
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official
 ```
 
-The `--check` proves the kit still holds the design's own bytes before anything is installed. The installer refuses a
-dirty checkout, a missing anchor, or a project that no longer compiles `App/` as a synchronized group, so a broken
-update stops before it writes.
+The `--check` proves the kit still holds the design's own bytes. The inventory prints what the install will replace
+and what it will add. The installer refuses a dirty checkout, a missing anchor, or a project that no longer compiles
+`App/` as a synchronized group, and it never removes a directory: it sorts each file into *replaces an official file*
+or *is new*, and records the official hash of everything it displaces.
 
 ## 5. Build, and fix the adapter rather than the views
 
@@ -62,6 +68,11 @@ xcodebuild -project Lily.xcodeproj -scheme Lily -configuration Debug \
 A compile error is information: it names the host type that moved. Fix it in `Integration/LilyHostAdapter`, or by the
 smallest edit to the design's view that the change genuinely requires — and record that edit in
 `docs/integration-points.md` with its reason. What is not allowed is a rewrite of a view to make an error go away.
+
+The one adaptation that is expected, and is a script rather than a hand edit, is `adapt-lily-design.sh`: it renames the
+design's colours to `DesignTheme` and its environment key to `\.designTheme`, so the official `Theme` keeps every member
+upstream gives it. If a new official version adds a member to `Theme` that official screens use, nothing changes here;
+if it adds one the *design* needs, the design's copy is the place to add it.
 
 ## 6. The checks that must pass
 

@@ -30,9 +30,20 @@ views are copied byte for byte into `Overlay/`, which the host compiles as part 
 `app.player`, `app.openAlbum(of:)` and the rest, so they keep using the host's one player, queue and library, with no
 adapter in the hot path and no second source of truth.
 
-The trade is honest: the views are in the host's module, so they can see the host's internals. That is what makes the
-integration cheap and faithful, and it is why `LilyHostAdapter` exists as well — for the surfaces that do draw from the
-contracts, and for the composition point.
+### The one name that had to change
+
+The design's views read a `Theme` with `home` and `init(album:)`. The official `Theme` has neither, and has
+`accentGradient`, `greetingGradient`, `accentBlend` and `titleShade`, which official Home, Search and Settings use. Two
+types cannot share one name in one module, and replacing the official file would take those members away from screens
+this kit was not asked to redesign.
+
+So the design's colours are called `DesignTheme`, in the same directory, beside the official `Theme`, which is left
+exactly as upstream has it. `scripts/adapt-lily-design.sh` makes that rename — `Theme` to `DesignTheme`, and the
+environment key `\.theme` to `\.designTheme` — mechanically, on the copy, and removes the two extensions our copy of
+the theme file repeats. No view, no animation, no number is touched, and the checkpoint stays provably the app's own
+bytes.
+
+`LilyDesignNowPlaying` sets `\.designTheme` for the player. The official `\.theme` is untouched everywhere else.
 
 ## What owns what
 

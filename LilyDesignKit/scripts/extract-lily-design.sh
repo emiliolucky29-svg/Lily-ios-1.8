@@ -96,6 +96,13 @@ copy_dir() { # <source dir> <destination dir>
 printf 'LilyDesignKit: extracting from %s (%s, %s)\n' "${commit:0:7}" "$date" "$subject"
 [[ $check -eq 1 ]] && echo "mode: check only, nothing is written"
 
+# Every file the design has now, so one it no longer has can be reported rather than left behind.
+previous=$(mktemp)
+trap 'rm -f "$records" "$previous"' EXIT
+if [[ -f $here/docs/extraction-manifest.json ]]; then
+    jq -r '.files[].destination' "$here/docs/extraction-manifest.json" 2>/dev/null > "$previous" || true
+fi
+
 while IFS=$'\t' read -r class path; do
     [[ -z ${class:-} || $class == \#* ]] && continue
     case $class in
@@ -123,6 +130,18 @@ fi
 
 if [[ $check -eq 0 ]]; then
     count=$(wc -l < "$records" | tr -d ' ')
+    # A file the last extraction put here and this one no longer takes is named, not silently kept: the install would
+    # otherwise carry it into the host for ever.
+    if [[ -s $previous ]]; then
+        find "$here/Overlay" -name '*.swift' | sed "s|^$here/||" | sort > "$records.paths"
+        sort "$previous" > "$previous.sorted"
+        stale=$(comm -13 <(sort "$records.paths") "$previous.sorted" || true)
+        if [[ -n $stale ]]; then
+            note "these are in the overlay but no longer in the manifest:"
+            printf '%s\n' "$stale" | sed 's/^/  /' >&2
+        fi
+        rm -f "$records.paths" "$previous.sorted"
+    fi
     # The provenance record: source path, where it landed, the blob it came from, its mode, size and digest.
     {
         printf '{\n'

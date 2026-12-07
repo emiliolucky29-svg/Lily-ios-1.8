@@ -1,23 +1,27 @@
-# Builds the official Lily with our design kit in it, checks that the kit is what it says it is, and leaves the result
-# as a download. It publishes nothing and pushes nothing, and it runs only when started by hand.
+# Builds our Lily design into a clean official Lily, on GitHub, from a phone.
 #
-# Separate from build.yml and release.yml on purpose: those build and release the app, and running them to test a design
-# would be a release path. This one only proves the kit installs, compiles and packages.
+# It clones the official repository fresh at the ref you choose, extracts the design from our own checkpoint, checks
+# every file against it byte for byte, installs the kit, runs both test suites, builds the app, and leaves everything
+# as downloads: the kit's ZIP with its checksum, the compatibility report, the test logs and, when the build passed,
+# an unsigned custom IPA.
+#
+# It publishes nothing and pushes nothing. It is separate from build.yml and release.yml on purpose: those build and
+# release the app, and running them to test a design would be a release path.
 name: Build Custom Lily
 
 on:
   workflow_dispatch:
     inputs:
       upstream_ref:
-        description: The official commit, branch or tag to build. A branch is resolved to its commit and recorded.
+        description: 'Official Lily ref to build: a commit, branch or tag (main, v1.0.7, 0df8ed6)'
         required: true
         default: main
-      kit_ref:
-        description: The kit's own commit, when LilyDesignKit is a submodule. Leave empty for the folder as committed.
-        required: false
-        default: ''
+      design_ref:
+        description: 'Our design checkpoint, in this repository'
+        required: true
+        default: 0d9bbf8
       dry_run:
-        description: Install and verify only; do not build. Useful to see whether the kit still applies.
+        description: 'Extract, verify and report only; do not build'
         required: true
         type: boolean
         default: false
@@ -40,39 +44,40 @@ env:
   PROJECT: Lily.xcodeproj
   SCHEME: Lily
   KIT: LilyDesignKit
+  HOST: host
 
 jobs:
   build:
-    name: Kit, then the app
+    name: Design, then the app
     runs-on: xcode-27
     timeout-minutes: 60
     steps:
-      - name: Check out the repository
+      - name: Check out this repository, with the design and the kit
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: recursive
+          # The design checkpoint must be here, so the whole history comes with it.
           fetch-depth: 0
 
-      - name: Resolve the refs to commits, and record them
+      - name: Resolve both refs to commits, and record them
         id: refs
         env:
           UPSTREAM_REF: ${{ inputs.upstream_ref }}
-          KIT_REF: ${{ inputs.kit_ref }}
+          DESIGN_REF: ${{ inputs.design_ref }}
         run: |
           set -euo pipefail
-          # Through the environment and `git rev-parse`, never interpolated into the command: an input is a name to
+          # Through the environment and `git rev-parse`, never interpolated into a command: an input is a name to
           # resolve, not shell syntax.
-          upstream=$(git rev-parse --verify "$UPSTREAM_REF^{commit}")
+          design=$(git rev-parse --verify "$DESIGN_REF^{commit}")
+          echo "design=$design" >> "$GITHUB_OUTPUT"
+          echo "Our design is ${design:0:12}: $(git log -1 --format=%s "$design")"
+          # The official app, cloned fresh: the integration environment, never edited by hand.
+          git clone --quiet --filter=blob:none https://github.com/Visxoz/Lily-ios.git "$HOST"
+          upstream=$(git -C "$HOST" rev-parse --verify "$UPSTREAM_REF^{commit}")
+          git -C "$HOST" checkout --quiet "$upstream"
           echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
-          echo "Upstream ${UPSTREAM_REF} is ${upstream:0:12}: $(git log -1 --format=%s "$upstream")"
-          if [[ -n ${KIT_REF:-} ]]; then
-            kit=$(git -C "$KIT" rev-parse --verify "$KIT_REF^{commit}")
-          else
-            kit=$(git -C "$KIT" rev-parse HEAD 2>/dev/null || echo "working tree")
-          fi
-          echo "kit=$kit" >> "$GITHUB_OUTPUT"
-          echo "Kit is $kit"
+          echo "Official Lily ${UPSTREAM_REF} is ${upstream:0:12}: $(git -C "$HOST" log -1 --format=%s)"
+          echo "kit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
       - name: Check the toolchain
         run: |
@@ -89,112 +94,159 @@ jobs:
             echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Verify the kit's own hashes
+      - name: Extract the design from our checkpoint
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
         run: |
           set -euo pipefail
-          # The manifest is the kit's claim about itself. A file edited by hand since the extraction fails here, before
-          # anything is installed.
-          jq -e '.designSource.commit and (.files | length > 0)' "$KIT/docs/extraction-manifest.json" > /dev/null \
-            || { echo "::error::docs/extraction-manifest.json names no source commit or no files."; exit 1; }
-          jq -r '.files[] | "\(.sha256)  \(.destination)"' "$KIT/docs/extraction-manifest.json" \
-            | sed "s|  |  $KIT/|" > "$RUNNER_TEMP/manifest.sha256"
-          ( cd "$KIT" && shasum -a 256 -c "$RUNNER_TEMP/manifest.sha256" ) \
-            || { echo "::error::a file in the kit no longer matches its recorded hash."; exit 1; }
-          echo "the kit matches its manifest"
+          # `git show` per file, out of the commit itself: the bytes are the app's, not retyped, and the manifest
+          # records each file's blob and SHA-256 as it lands.
+          sh "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" 2>&1 | tee "$RUNNER_TEMP/extract.log"
 
-      - name: Install into a clean checkout
+      - name: Prove every copied file is our own, byte for byte
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
         run: |
           set -euo pipefail
-          # The checkout this workflow is running in is the host, and it must be clean: the installer refuses a dirty
-          # one, so this step is the whole install.
-          zsh "$KIT/scripts/install-lily-design.sh" --host "$PWD" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          # A second, independent pass that only compares: any drift between the overlay and the checkpoint fails here.
+          sh "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" --check 2>&1 | tee "$RUNNER_TEMP/verify-copy.log"
+          count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
+          [[ $count -gt 0 ]] || { echo "::error::the manifest names no files."; exit 1; }
+          {
+            echo '### Extraction'
+            echo
+            echo "**$count files** copied from \`${DESIGN:0:12}\`, each verified against its blob."
+            echo '```'
+            tail -5 "$RUNNER_TEMP/verify-copy.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Adapt the design to the host's names
+        run: |
+          set -euo pipefail
+          # One mechanical adaptation, applied to the copy: the design's colours get their own name, so the official
+          # Theme and its members stay exactly as upstream has them. No view, animation or number is touched.
+          sh "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
+          sh "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
+          {
+            echo '### Adaptation'
+            echo '```'
+            cat "$RUNNER_TEMP/adapt.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Inventory what the design needs
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+        run: |
+          set -euo pipefail
+          sh "$KIT/scripts/inventory-lily-design.sh" --repo "$PWD" --ref "$DESIGN" \
+            --base "$(git -C "$HOST" rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/inventory.log" || true
+          grep -E '^\*\*[0-9]+ files' "$KIT/docs/inventory.md" >> "$GITHUB_STEP_SUMMARY" || true
+
+      - name: Install into the official checkout
+        run: |
+          set -euo pipefail
+          # The official clone is clean by construction; the installer refuses anything else, sorts each file into
+          # "replaces an official file" or "is new", and never removes a directory.
+          sh "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
           {
             echo '### Install'
             echo '```'
-            tail -40 "$RUNNER_TEMP/install.log"
+            sed -n '/Sorting the overlay/,$p' "$RUNNER_TEMP/install.log" | head -40
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: The kit's own tests
+        id: kit_tests
         run: |
           set -euo pipefail
           cd "$KIT"
-          swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
-          {
-            echo '### The kit'
-            echo '```'
-            grep -E 'Test Suite|Executed|error:' "$RUNNER_TEMP/kit-tests.log" | tail -20 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          if swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
 
-      - name: The host's own tests
+      - name: The official app's own tests, unchanged
+        id: host_tests
         run: |
           set -euo pipefail
-          cd Packages/YTMKit
-          swift test 2>&1 | tee "$RUNNER_TEMP/host-tests.log"
-          {
-            echo '### The host'
-            echo '```'
-            grep -E 'Test Suite|Executed|error:' "$RUNNER_TEMP/host-tests.log" | tail -20 || true
-            echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          cd "$HOST/Packages/YTMKit"
+          if swift test 2>&1 | tee "$RUNNER_TEMP/host-tests.log"; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
 
-      - name: Build the app
+      - name: Build the app with the design in it
+        id: build
         if: ${{ !inputs.dry_run }}
         run: |
           set -euo pipefail
+          cd "$HOST"
           xcodebuild -list -json -project "$PROJECT" > "$RUNNER_TEMP/project.json"
           jq -e --arg scheme "$SCHEME" '.project.schemes | index($scheme) != null' "$RUNNER_TEMP/project.json" > /dev/null \
             || { echo "::error::$PROJECT has no scheme named $SCHEME."; cat "$RUNNER_TEMP/project.json"; exit 1; }
-          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
-            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
-            build 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -5
-          # pipefail keeps xcodebuild's own status, so a failed build fails the run.
-          grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" \
-            || { echo "::error::the app did not build against the kit."; exit 1; }
+          if xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+               -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build \
+               2>&1 | tee "$RUNNER_TEMP/build.log" | tail -3; then
+            grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" \
+              || { echo "result=failed" >> "$GITHUB_OUTPUT"; echo "::error::the app did not build against the kit."; exit 1; }
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            exit 1
+          fi
 
-      - name: Package the kit
+      - name: Package the kit, with its checksum
         run: |
           set -euo pipefail
-          zsh "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+          sh "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
             | tee "$RUNNER_TEMP/package.log"
+
+      - name: Write the compatibility report
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          KIT_COMMIT: ${{ steps.refs.outputs.kit }}
+          KIT_TESTS: ${{ steps.kit_tests.outputs.result }}
+          HOST_TESTS: ${{ steps.host_tests.outputs.result }}
+          BUILD: ${{ steps.build.outputs.result }}
+        run: |
+          set -euo pipefail
+          # Recorded as observed. A step that did not run says so rather than claiming a pass.
+          sh "$KIT/scripts/report-compatibility.sh" \
+            --host "$PWD/$HOST" \
+            --out "$RUNNER_TEMP/compatibility-report.json" \
+            --design "$DESIGN" --upstream "$UPSTREAM" --kit "$KIT_COMMIT" \
+            --tests "kit: ${KIT_TESTS:-not run}, official: ${HOST_TESTS:-not run}" \
+            --build "${BUILD:-not run}" \
+            --note "Built on GitHub Actions from the official checkout at ${UPSTREAM:0:12}."
           {
-            echo '### The kit, packed'
-            echo '```'
-            cat "$RUNNER_TEMP/package.log"
+            echo '### Compatibility'
+            echo '```json'
+            jq '{designSourceCommit, upstreamCommit, replaced: .installation.replacedOfficialFiles, added: .installation.addedFiles, results}' \
+              "$RUNNER_TEMP/compatibility-report.json"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Write build information
-        env:
-          UPSTREAM: ${{ steps.refs.outputs.upstream }}
-          KIT_COMMIT: ${{ steps.refs.outputs.kit }}
-          DRY_RUN: ${{ inputs.dry_run }}
-        run: |
-          set -euo pipefail
-          jq -n \
-            --arg upstream "$UPSTREAM" \
-            --arg kit "$KIT_COMMIT" \
-            --arg workflow "$GITHUB_WORKFLOW" \
-            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --arg xcode "$(xcodebuild -version | head -1)" \
-            --arg sdk "$(xcrun --sdk iphoneos --show-sdk-version)" \
-            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
-            --argjson dry_run "$DRY_RUN" \
-            --arg sha "$(cut -d' ' -f1 "$RUNNER_TEMP/LilyDesignKit-source.zip.sha256")" \
-            '{upstream_commit: $upstream, kit_commit: $kit, dry_run: $dry_run,
-              kit_zip_sha256: $sha, xcode: $xcode, sdk: $sdk, built: $date,
-              workflow: $workflow, run: $run}' > "$RUNNER_TEMP/build-info.json"
-          cat "$RUNNER_TEMP/build-info.json"
-
-      - name: Upload the kit
+      - name: Upload the kit, the report and the logs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LilyDesignKit-source
           path: |
             ${{ runner.temp }}/LilyDesignKit-source.zip
             ${{ runner.temp }}/LilyDesignKit-source.zip.sha256
-            ${{ runner.temp }}/build-info.json
+            ${{ runner.temp }}/compatibility-report.json
+            ${{ runner.temp }}/extract.log
+            ${{ runner.temp }}/verify-copy.log
+            ${{ runner.temp }}/install.log
+            ${{ runner.temp }}/kit-tests.log
+            ${{ runner.temp }}/host-tests.log
+            ${{ runner.temp }}/build.log
           if-no-files-found: error
           retention-days: 14
 

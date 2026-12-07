@@ -28,32 +28,30 @@ the connections that make it run on the official app's services.
 
 ## Installing into a clean Lily
 
+The whole thing runs on GitHub, from the Actions tab, with no Mac and no terminal:
+
+1. Actions ▸ **Build Custom Lily** ▸ Run workflow.
+2. **upstream ref** — the official commit, branch or tag to build against (`main`, `v1.0.7`, `0df8ed6`).
+3. **design ref** — our checkpoint (`0d9bbf8`), the commit the design is read from.
+4. Run it. It clones the official app fresh, extracts the design from the checkpoint, verifies every file byte for byte,
+   installs, runs both test suites, builds, and leaves the downloads on the run's summary.
+
+Or by hand, on a machine with a shell:
+
 ```sh
-# 1. A clean checkout of the official app, at the version you mean to test.
 git clone https://github.com/Visxoz/Lily-ios.git ../Lily-official
-cd ../Lily-official && git checkout <the commit you tested>
+cd ../Lily-official && git checkout <the commit you mean to test>
 
-# 2. The design's source, from our own commit. Run once; safe to run again.
 LilyDesignKit/scripts/extract-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
-
-# 3. Into the host. --dry-run says what it would do and changes nothing.
+LilyDesignKit/scripts/inventory-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --dry-run
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official
-
-# 4. Build and run.
-cd ../Lily-official
-xcodebuild -list -project Lily.xcodeproj
-open Lily.xcodeproj      # or the workflow in .github/workflows/build-lily-design.yml
 ```
 
-The installer replaces `App/Sources/{Theme,Components,NowPlaying,Pages,Library}` whole, so a second run cannot leave a
-stale file behind, and makes one edit: `NowPlayingScreen()` in `RootView.swift` becomes `LilyDesignNowPlaying()`. It
-never touches `project.pbxproj`, because the host's target uses a file-system synchronized group over `App/`, which
-compiles what is there.
-
-Because those directories are replaced rather than added to, the official Home, Search and Settings screens then draw
-with our `Theme` and shared components. Read `docs/integration-points.md` before the first build: that is a deliberate
-consequence, and there is a way to narrow it.
+The installer never removes a directory. Each of the design's files either replaces an official file at the same path
+or is added, and both lists — with the official hash of everything displaced — are written to
+`<host>/.lilydesign/install-report.json`. Two official files are edited, one line each: `RootView.swift` and
+`PageScreen.swift`. `docs/integration-points.md` says why.
 
 ## Requirements
 

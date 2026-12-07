@@ -2,6 +2,10 @@ import Foundation
 
 // What the design can ask the app to do. Each is a domain of presentation, not one protocol for the whole app, and
 // every action reaches the host's one player, queue, account and library: the design holds no state of its own.
+//
+// The list is deliberately the set the host really has a path for. Where an official capability lives in a menu, a
+// sheet or a route rather than in a method, the design presents that surface instead of reimplementing it, and
+// docs/feature-coverage.json records which.
 
 /// Everything the player's own controls send.
 @MainActor public protocol PlaybackActions: AnyObject {
@@ -29,9 +33,9 @@ import Foundation
     func toggleMute()
     func startRadio()
     func setSleepTimer(_ timer: DesignSleepTimer.Kind?)
-    /// The song's audio route, quality and speed, for the menu's own items.
+    /// The next of the speeds Settings offers.
     func cycleSpeed()
-    /// Adds the song to the account's library, or takes it out.
+    /// The song's own library row: the host's playlist picker.
     func toggleInLibrary()
 }
 
@@ -41,7 +45,7 @@ import Foundation
     func seek(toLine index: Int)
     func setTranslation(_ on: Bool)
     func setRomanisation(_ on: Bool)
-    /// Hands the lyrics to the host's own share sheet.
+    /// The host's own share path for the song playing.
     func share()
 }
 
@@ -66,25 +70,28 @@ import Foundation
 }
 
 /// Album, EP, playlist and artist pages: what their headers and rows send.
+///
+/// The host builds one `PageModel` per screen, and every one of these needs it, because an edit has to land on the
+/// page the reader is looking at as well as on the cached copy. The adapter resolves that model through
+/// `LilyDesignPageRegistry`, which the host's own page screen fills as it appears — not by building a second one.
 @MainActor public protocol CatalogActions: AnyObject {
     func play(_ page: CatalogSnapshot)
     func shuffle(_ page: CatalogSnapshot)
     func startRadio(_ page: CatalogSnapshot)
     /// Saves or unsaves, follows or unfollows, depending on the page.
     func toggleInLibrary(_ page: CatalogSnapshot)
+    /// Only the account's own playlists take one; the host refuses the rest.
     func setPrivacy(_ privacy: PlaylistPrivacy, _ page: CatalogSnapshot)
     /// Plays `track` from the page's own list, so what follows is the page.
     func play(_ track: DesignTrack, in page: CatalogSnapshot, at index: Int)
     func toggleLike(_ track: DesignTrack)
+    /// Downloads the page, or stops it: whichever the host's own state says is due.
     func download(_ page: CatalogSnapshot)
-    func share(_ page: CatalogSnapshot)
-    /// A page's own edits: rename, delete, move, add, remove.
     func rename(_ page: CatalogSnapshot, to title: String)
     func delete(_ page: CatalogSnapshot)
     func move(_ tracks: IndexSet, to index: Int, in page: CatalogSnapshot)
     func remove(_ tracks: IndexSet, in page: CatalogSnapshot)
-    func addTracks(to page: CatalogSnapshot)
-    /// Asks for the next page of a long one.
+    /// Asks for the next step of a long page.
     func loadMore(_ page: CatalogSnapshot)
 }
 

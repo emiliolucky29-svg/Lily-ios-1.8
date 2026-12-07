@@ -1,7 +1,7 @@
 {
   "kit": "LilyDesign",
-  "contractsVersion": "1",
-  "kitVersion": "0.1.0",
+  "contractsVersion": "2",
+  "kitVersion": "0.2.0",
   "designSource": {
     "commit": "0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0",
     "date": "2026-12-07T21:39:31+01:00",
@@ -10,7 +10,9 @@
   "host": {
     "repository": "https://github.com/Visxoz/Lily-ios",
     "testedCommits": [],
-    "testedNote": "No official commit has been built against yet. The kit has not been compiled anywhere: this environment has no shell, no Xcode and no Swift toolchain. Record the commit here the first time the workflow runs.",
+    "testedNote": "No official commit has been built against yet. The kit has not been compiled in this environment: there is no shell, no Xcode and no Swift toolchain here. The workflow .github/workflows/build-lily-design.yml does exactly that on a runner; its compatibility report is the record to keep.",
+    "defaultIntegrationRef": "main",
+    "whyNotMain": "The design was made on 3a4a839. Official main has moved far beyond it, so building against main is a real forward-port, not a formality. The workflow takes the ref as an input so a nearer tag can be tried first.",
     "minimumIOS": "26.0",
     "xcode": "27.2",
     "swiftTools": "6.0 for the kit; the host's own package declares 6.4",
@@ -22,18 +24,39 @@
     "note": "No third-party dependency, and none added. The design uses SF Symbols and its own colour maths, so it carries no asset or string catalogue."
   },
   "compatibility": {
-    "contracts": "LilyDesignContracts is the only surface the host adapter depends on. An incompatible change bumps contractsVersion and is written down here.",
+    "contracts": "LilyDesignContracts is the only surface the host adapter depends on. An incompatible change bumps contractsVersion and is written down here. Version 2 added the page actions (download, setPrivacy, move, remove) and dropped the ones the host has no path for.",
     "views": "The overlay is compiled inside the host target, so it is compatible with exactly the host commit it compiles against. There is no binary and no library evolution claim."
   },
+  "officialFilesTouched": [
+    {
+      "path": "App/Sources/Shell/RootView.swift",
+      "change": "one line: NowPlayingScreen() becomes LilyDesignNowPlaying()",
+      "why": "the composition point for the design's player",
+      "couldAffect": "nothing else in the file: the zoom transition, the sheet and the environment are unchanged"
+    },
+    {
+      "path": "App/Sources/Pages/PageScreen.swift",
+      "change": "one line in PageBody.body: .onAppear { LilyDesignPageRegistry.register(model, for: route) }",
+      "why": "the page actions need the PageModel the reader is looking at, which AppModel does not hold",
+      "couldAffect": "nothing: it only records the model the screen already built"
+    }
+  ],
+  "officialFilesNotTouched": [
+    {
+      "path": "App/Sources/Theme/Theme.swift",
+      "why": "the official Theme has accentGradient, greetingGradient, accentBlend and titleShade, which official Home, Search and Settings use. The design's colours are DesignTheme, in App/Sources/Theme/DesignTheme.swift, beside it.",
+      "verifiedBy": "verify-lily-design.sh checks the official file still carries accentGradient"
+    }
+  ],
   "artifacts": {
     "sourceZip": null,
     "sourceZipSha256": null,
-    "note": "Neither exists yet: the ZIP is produced by scripts/package-lily-design.sh, which has not been run because there is no shell here. No XCFramework is produced, and none is planned."
+    "note": "Neither exists yet: the ZIP is produced by scripts/package-lily-design.sh, which the workflow runs. No XCFramework is produced, and none is planned."
   },
   "limitations": [
-    "Nothing has been compiled, tested, run or compared visually.",
-    "docs/extraction-manifest.json does not exist yet: scripts/extract-lily-design.sh writes it from git, and until it does, scripts/package-lily-design.sh refuses to pack the kit.",
-    "The host adapter's page and library actions are marked TODO(host): they need a PageModel per route, which AppModel does not hold.",
-    "The overlay replaces the host's Theme, Components, NowPlaying, Pages and Library directories, so the official Home, Search and Settings screens draw with our Theme and components. That is a decision to make before the first build; see docs/integration-points.md."
+    "Nothing has been compiled, tested, run or compared visually in this environment.",
+    "docs/extraction-manifest.json is written by scripts/extract-lily-design.sh, which the workflow runs; until then the kit refuses to pack.",
+    "The overlay replaces the official NowPlaying, Pages, Components and Library files at the paths it shares, so those screens are the design's. The official Theme is not replaced: the design's colours are DesignTheme beside it.",
+    "Official main has capabilities our design does not reach yet (Replay, folders, imports, lyric video and export, chapters). They are named in docs/feature-coverage.json as hostOnly, not silently dropped."
   ]
 }

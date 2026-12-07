@@ -3,11 +3,12 @@
 # One entry a line: class <TAB> path. A path may be a file or a directory, which is expanded from the commit itself,
 # so nothing here has to list a directory's contents by hand and nothing can silently go missing.
 #
-#   ui        copied byte for byte into Overlay/, and compiled by the host target
+#   ui        copied byte for byte into Overlay/, then compiled by the host target
 #   host      NOT copied: the host's own file, named here because the adapter is written against it
 #
-# The design's contracts live in Sources/LilyDesignContracts and are copied into Overlay/.../Contracts by the same
-# script, so the package and the overlay can never drift.
+# The overlay is copied first and then adapted by scripts/adapt-lily-design.sh, which renames the design's colours to
+# DesignTheme so the official Theme keeps every member upstream gives it. Nothing else is changed: the extraction is
+# byte for byte, and every difference from it is that one script.
 
 ui	App/Sources/Theme
 ui	App/Sources/Components

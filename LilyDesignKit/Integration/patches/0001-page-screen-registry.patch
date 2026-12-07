@@ -1,0 +1,9 @@
+--- a/App/Sources/Pages/PageScreen.swift
++++ b/App/Sources/Pages/PageScreen.swift
+@@
+         .onChange(of: route.listsPlaylists ? app.playlistsAdded : 0) { model.adoptCached(in: app) }
++        // The design's page actions edit the model this screen is showing, not a second one: the registry holds it
++        // weakly for as long as it is on screen. One line, and the only change this file needs.
++        .onAppear { LilyDesignPageRegistry.register(model, for: route) }
+     }
+ }

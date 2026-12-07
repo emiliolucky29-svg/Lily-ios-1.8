@@ -31,6 +31,8 @@ differing=0
 count=0
 while IFS= read -r -d '' file; do
     relative=${file#"$here/Overlay/App/Sources"/}
+    # The design's colours land beside the official ones, under their own file name.
+    [[ $relative == Theme/Theme.swift ]] && relative=Theme/DesignTheme.swift
     count=$((count + 1))
     if [[ ! -f $host/App/Sources/$relative ]]; then
         fail "$relative is missing from the host"
@@ -43,6 +45,18 @@ while IFS= read -r -d '' file; do
     fi
 done < <(find "$here/Overlay/App/Sources" -name '*.swift' -print0)
 [[ $missing -eq 0 && $differing -eq 0 ]] && pass "$count Swift files, each the kit's byte for byte"
+
+echo "== The official theme is untouched"
+if [[ -f $host/App/Sources/Theme/Theme.swift ]] && grep -q 'accentGradient' "$host/App/Sources/Theme/Theme.swift"; then
+    pass "the official Theme still carries its own members"
+else
+    fail "the official Theme.swift was replaced: official screens would lose accentGradient and its siblings"
+fi
+if [[ -f $host/App/Sources/Theme/DesignTheme.swift ]]; then
+    pass "the design's colours are in DesignTheme.swift, beside it"
+else
+    fail "DesignTheme.swift is missing"
+fi
 
 adapter="$host/App/Sources/LilyDesign/LilyDesignBridge.swift"
 if [[ -f $adapter ]] && cmp -s "$adapter" "$here/Integration/LilyHostAdapter/LilyDesignBridge.swift"; then
@@ -94,14 +108,26 @@ else
 fi
 
 echo "== The host's own files are otherwise untouched"
-# Only the directories the kit replaces, and RootView's one composition line, may differ from HEAD.
-changed=$(git -C "$host" status --porcelain \
-    | grep -vE '(App/Sources/(Theme|Components|NowPlaying|Pages|Library|LilyDesign)/|App/Sources/Shell/RootView\.swift)' || true)
+# The overlay's own paths, the adapter, RootView's one composition line and the report may differ from HEAD. Anything
+# else means the install reached further than it should have.
+allowed='^(App/Sources/Shell/RootView\.swift|App/Sources/Pages/PageScreen\.swift|App/Sources/LilyDesign/|\.lilydesign/)'
+overlayPaths=$(mktemp)
+find "$here/Overlay/App/Sources" -name '*.swift' | sed -e "s|^$here/||" -e 's|Theme/Theme\.swift$|Theme/DesignTheme.swift|' > "$overlayPaths"
+changed=$(git -C "$host" status --porcelain | awk '{print $2}' | grep -vE "$allowed" | grep -vFf "$overlayPaths" || true)
+rm -f "$overlayPaths"
 if [[ -z $changed ]]; then
-    pass "only the design's own directories and RootView's composition point changed"
+    pass "only the overlay's own paths, the adapter and RootView's composition point changed"
 else
     printf '%s\n' "$changed" >&2
     fail "the install changed files it should not have"
+fi
+
+echo "== The official files it replaced are named"
+if [[ -f $host/.lilydesign/install-report.json ]]; then
+    replaced=$(jq '[.replaced] | length' "$host/.lilydesign/install-report.json" 2>/dev/null || echo 0)
+    pass "install-report.json names $replaced replaced official file(s) with their hashes"
+else
+    fail "no .lilydesign/install-report.json: the replaced files are not recorded"
 fi
 
 echo

@@ -7,21 +7,55 @@ import YTMPlayback
 // Compiled inside the Lily app target, not in the package: it reads the app's own internal services, which a package
 // cannot import, and projects them into the design's contracts.
 //
-// Status: written against the app's API as it stands in the design checkpoint (0d9bbf8), and NOT YET COMPILED. The
-// projections and the transport, queue and navigation actions are taken from calls the app really makes; the page and
-// library actions marked `TODO(host)` name a call that must be checked against the host's own model before this
-// builds. See docs/integration-points.md.
+// Every action names the method the app's own screen calls. The page actions resolve the host's `PageModel` through
+// the registry below, because the app builds one per screen and an edit has to land on the page the reader is on.
 
 /// The composition point the installer puts in RootView in place of `NowPlayingScreen()`.
 ///
-/// The app's own environment already carries `AppModel`, so the design's views reach the same services the official
-/// screens do, and `DesignModel` is here as well for anything that draws from the contracts instead.
+/// The design's views read `\.designTheme` — their own key, so the official `\.theme` and everything it carries stay
+/// exactly as upstream has them. The player is Black with the artwork's accent, as it always was.
 struct LilyDesignNowPlaying: View {
     @Environment(AppModel.self) private var app
 
     var body: some View {
         NowPlayingScreen()
+            .environment(\.designTheme, designTheme)
             .environment(app.designModel)
+    }
+
+    /// Black, always, whatever the app's own look is; the accent follows the artwork when the settings say so.
+    private var designTheme: DesignTheme {
+        let settings = app.settings.value
+        let accent = settings.accent.rgb.map(RGB.init(hex:)) ?? app.artwork?.vivid ?? DesignTheme.lily
+        return DesignTheme(look: .black, accent: ArtworkPalette.readable(accent, look: .black))
+    }
+}
+
+/// The `PageModel` on screen for each route.
+///
+/// The app builds one inside `PageBody`, so it is not reachable from `AppModel`, and an edit must land on the model the
+/// reader is looking at: a second model built here would update the cache and leave the screen behind. `PageBody`
+/// records its own model here as it appears — the one composition hook the page actions need.
+@MainActor enum LilyDesignPageRegistry {
+    private final class Box {
+        weak var model: PageModel?
+        init(_ model: PageModel) { self.model = model }
+    }
+
+    private static var boxes: [Route: Box] = [:]
+
+    static func register(_ model: PageModel, for route: Route) {
+        boxes[route] = Box(model)
+    }
+
+    /// The screen's own model, else one seeded from the page the host has cached, which is what a menu away from the
+    /// page still has to work with. Nil when the host holds nothing for the route.
+    static func model(for route: Route, in app: AppModel) -> PageModel? {
+        if let shown = boxes[route]?.model { return shown }
+        guard app.pageCache[route] != nil else { return nil }
+        let made = PageModel(route: route, app: app)
+        boxes[route] = Box(made)
+        return made
     }
 }
 
@@ -284,27 +318,29 @@ extension AppModel {
 
     // MARK: CatalogActions
 
-    // TODO(host): the page actions below need the app's own page model for a route. The app builds one per screen in
-    // PageScreen; it is not reachable from AppModel as it stands, so the composition point must hand it over (a
-    // `pageModels: [Route: PageModel]` on AppModel is the smallest change) before these compile.
-
     func play(_ page: CatalogSnapshot) { perform(.play, on: page) }
     func shuffle(_ page: CatalogSnapshot) { perform(.shuffle, on: page) }
     func startRadio(_ page: CatalogSnapshot) { perform(.radio, on: page) }
 
+    /// A saved album or playlist is `playlistId`'s; a followed artist is `channelId`'s, which the page knows signed in.
     func toggleInLibrary(_ page: CatalogSnapshot) {
-        guard let kept = keptPage(page), let model = pageModel(for: page) else { return }
-        app.toggleInLibrary(subscribe: kept.header?.following != nil, in: model)
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app),
+              let header = model.page?.header
+        else { return }
+        app.toggleInLibrary(subscribe: header.subscribed != nil, in: model)
     }
 
     func setPrivacy(_ privacy: PlaylistPrivacy, _ page: CatalogSnapshot) {
-        // TODO(host): the app's own privacy type, mapped here once its name is checked.
-        _ = (privacy, page)
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app) else { return }
+        app.setPrivacy(Self.privacy(privacy), in: model)
     }
 
+    /// The page's own list, from the tapped row, so the songs after it are the page's.
     func play(_ track: DesignTrack, in page: CatalogSnapshot, at index: Int) {
-        guard let route = Self.route(page) else { return }
-        app.player.play(route, at: index)
+        guard let route = Self.route(page), let kept = app.pageCache[route]?.page,
+              case .tracks(let section)? = kept.sections.first, section.tracks.indices.contains(index)
+        else { return }
+        app.player.play(section, at: index)
     }
 
     func toggleLike(_ track: DesignTrack) {
@@ -312,44 +348,49 @@ extension AppModel {
         app.rate(song, app.rating(of: song) == .like ? .none : .like)
     }
 
+    /// Whichever the host's own state says is due: a page not held is downloaded, one held is let go.
     func download(_ page: CatalogSnapshot) {
-        // TODO(host): downloads are started from a page's own model; wire it with `pageModel(for:)`.
-        _ = page
-    }
-
-    func share(_ page: CatalogSnapshot) {
-        // TODO(host): a page's own link; wire it with `keptPage(_:)`.
-        _ = page
+        guard let route = Self.route(page), Downloads.isDownloadable(route) else { return }
+        let downloads = app.player.downloads
+        guard downloads.state(of: route) == .none else {
+            downloads.remove(route)
+            return
+        }
+        guard let kept = app.pageCache[route]?.page else { return }
+        Task { await downloads.download(kept, from: route) }
     }
 
     func rename(_ page: CatalogSnapshot, to title: String) {
-        guard let model = pageModel(for: page) else { return }
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app) else { return }
         app.renamePlaylist(in: model, to: title)
     }
 
     func delete(_ page: CatalogSnapshot) {
-        guard let model = pageModel(for: page) else { return }
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app) else { return }
         app.deletePlaylist(in: model)
     }
 
+    /// The page's own order, by the entry ID the host's edit takes; the design's row index is the page's.
     func move(_ tracks: IndexSet, to index: Int, in page: CatalogSnapshot) {
-        guard let model = pageModel(for: page) else { return }
-        app.moveInPlaylist(tracks, to: index, in: model)
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app),
+              let kept = model.page, let from = tracks.first, kept.headerTracks.indices.contains(from),
+              let entry = kept.headerTracks[from].setVideoId
+        else { return }
+        app.moveInPlaylist(entry, to: index, in: model)
     }
 
     func remove(_ tracks: IndexSet, in page: CatalogSnapshot) {
-        // TODO(host): removal lives in PlaylistEdits; wire it with `pageModel(for:)`.
-        _ = (tracks, page)
-    }
-
-    func addTracks(to page: CatalogSnapshot) {
-        // TODO(host): the playlist picker is presented from the page; wire it with `pageModel(for:)`.
-        _ = page
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app),
+              let kept = model.page
+        else { return }
+        for song in tracks.compactMap({ kept.headerTracks.indices.contains($0) ? kept.headerTracks[$0] : nil }) {
+            app.removeFromPlaylist(song, in: model)
+        }
     }
 
     func loadMore(_ page: CatalogSnapshot) {
-        guard let model = pageModel(for: page) else { return }
-        model.loadMore(in: app)
+        guard let route = Self.route(page), let model = LilyDesignPageRegistry.model(for: route, in: app) else { return }
+        Task { await model.loadMore(in: app) }
     }
 
     // MARK: LibraryActions
@@ -361,14 +402,8 @@ extension AppModel {
     }
 
     func togglePin(_ card: DesignCard) {
-        guard let route = card.route, let kept = app.pageCache[route]?.page,
-              let pinned = Card(pinning: route, kept.header ?? PageHeader())
-        else {
-            app.showToast("That can only be pinned once its page has loaded")
-            return
-        }
-        // TODO(host): pinning is written through the settings; the call is on AppModel+Library.
-        _ = pinned
+        guard let pinned = Self.card(card) else { return }
+        app.togglePin(pinned)
     }
 
     func signIn() { app.sheet = .signIn }
@@ -398,19 +433,9 @@ extension AppModel {
         }
     }
 
-    private func keptPage(_ page: CatalogSnapshot) -> Page? {
-        guard let route = Self.route(page) else { return nil }
-        return app.pageCache[route]?.page
-    }
-
-    private func pageModel(for page: CatalogSnapshot) -> PageModel? {
-        // TODO(host): see the note above; the composition point hands its page models to AppModel.
-        _ = page
-        return nil
-    }
-
+    /// The host's own header action, on the page it has cached.
     private func perform(_ action: HeaderAction, on page: CatalogSnapshot) {
-        guard let kept = keptPage(page) else { return }
+        guard let route = Self.route(page), let kept = app.pageCache[route]?.page else { return }
         app.perform(action, on: kept)
     }
 
@@ -433,6 +458,23 @@ extension AppModel {
         )
     }
 
+    /// A design card as the app's own, for the pin the account keeps.
+    static func card(_ card: DesignCard) -> Card? {
+        guard let kind = CardKind(rawValue: card.kind.rawValue) else { return nil }
+        return Card(
+            kind: kind, id: card.id, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail,
+            color: card.color, track: card.track.map(track)
+        )
+    }
+
+    static func card(_ card: Card) -> DesignCard? {
+        guard let kind = DesignCard.Kind(rawValue: card.kind.rawValue) else { return nil }
+        return DesignCard(
+            kind: kind, id: card.id, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail,
+            color: card.color, track: card.track.map(track)
+        )
+    }
+
     static func document(_ lyrics: Lyrics) -> LyricsDocument {
         let lines = lyrics.lines.indices.map { index in
             LyricsDocument.Line(
@@ -446,14 +488,6 @@ extension AppModel {
             )
         }
         return LyricsDocument(lines: lines, isSynced: lyrics.isSynced, source: lyrics.source)
-    }
-
-    static func card(_ card: Card) -> DesignCard? {
-        guard let kind = DesignCard.Kind(rawValue: card.kind.rawValue) else { return nil }
-        return DesignCard(
-            kind: kind, id: card.id, title: card.title, subtitle: card.subtitle, thumbnail: card.thumbnail,
-            color: card.color, track: card.track.map(track)
-        )
     }
 
     static func rating(_ rating: Rating) -> DesignRating {
@@ -509,6 +543,14 @@ extension AppModel {
         case .endOfSong: DesignSleepTimer(kind: .endOfTrack, remaining: 0)
         case .at(let date): DesignSleepTimer(kind: .minutes(0), remaining: max(0, date.timeIntervalSinceNow))
         case nil: nil
+        }
+    }
+
+    static func privacy(_ privacy: PlaylistPrivacy) -> YTMCore.PlaylistPrivacy {
+        switch privacy {
+        case .public: .public
+        case .private: .private
+        case .unlisted: .unlisted
         }
     }
 

@@ -34,9 +34,9 @@ struct FeatureCoverageTests {
     /// The record the kit ships must describe every surface it claims, and every entry must name where it is reached
     /// from. A surface added to the design without an entry fails here rather than passing unnoticed.
     @Test func everySurfaceHasAnEntryWithAnEntryPoint() throws {
-        let url = try #require(Bundle.module.url(forResource: "feature-coverage", withExtension: "json"))
-        let data = try Data(contentsOf: url)
-        let coverage = try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
+        let coverage = try Self.coverage()
+        let states = Set((coverage["states"] as? [String: Any] ?? [:]).keys)
+        #expect(!states.isEmpty)
         let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
         #expect(!surfaces.isEmpty)
         let names = Set(surfaces.compactMap { $0["surface"] as? String })
@@ -46,14 +46,37 @@ struct FeatureCoverageTests {
         for surface in surfaces {
             let name = surface["surface"] as? String ?? "?"
             #expect((surface["entryPoint"] as? String)?.isEmpty == false, "\(name) has no entry point")
-            #expect((surface["state"] as? String)?.isEmpty == false, "\(name) has no state")
+            let state = surface["state"] as? String ?? ""
+            #expect(states.contains(state), "\(name) has the unknown state '\(state)'")
             let actions = surface["actions"] as? [[String: Any]] ?? []
             #expect(!actions.isEmpty, "\(name) names no actions")
             for action in actions {
                 let label = action["name"] as? String ?? "?"
                 #expect((action["entry"] as? String)?.isEmpty == false, "\(name).\(label) has no entry")
-                #expect((action["state"] as? String)?.isEmpty == false, "\(name).\(label) has no state")
+                let actionState = action["state"] as? String ?? ""
+                #expect(states.contains(actionState), "\(name).\(label) has the unknown state '\(actionState)'")
             }
         }
+    }
+
+    /// A capability the design does not reach is a decision, and it has to be written down. This is the check that a
+    /// surface whose own screen replaces an official one still names what the official screen could do.
+    @Test func everyReplacedSurfaceNamesWhatItDoesNotReach() throws {
+        let coverage = try Self.coverage()
+        let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
+        let withGaps = surfaces.filter { surface in
+            (surface["actions"] as? [[String: Any]] ?? []).contains { $0["state"] as? String == "hostOnly" }
+        }
+        #expect(!withGaps.isEmpty, "no surface records a hostOnly gap: official main has moved beyond our base, so some must exist")
+        for surface in withGaps {
+            let name = surface["surface"] as? String ?? "?"
+            #expect((surface["files"] as? [String])?.isEmpty == false, "\(name) names no files")
+        }
+    }
+
+    private static func coverage() throws -> [String: Any] {
+        let url = try #require(Bundle.module.url(forResource: "feature-coverage", withExtension: "json"))
+        let data = try Data(contentsOf: url)
+        return try #require(try JSONSerialization.jsonObject(with: data) as? [String: Any])
     }
 }
