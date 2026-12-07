@@ -38,6 +38,10 @@ jobs:
     name: Integrate, build, deliver
     runs-on: xcode-27
     timeout-minutes: 120
+    # Write, only so the run can record its own result and download links on one delivery branch. It never touches
+    # main, never tags and never releases.
+    permissions:
+      contents: write
     steps:
       - name: Check out this repository, with the whole history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -248,3 +252,48 @@ jobs:
             ${{ runner.temp }}/*.log
           if-no-files-found: warn
           retention-days: 30
+
+      - name: Record the result on the delivery branch
+        if: always()
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          BUILD: ${{ steps.build.outcome }}
+          KIT_TESTS: ${{ steps.kit_tests.outcome }}
+          HOST_TESTS: ${{ steps.host_tests.outcome }}
+          LINT: ${{ steps.lint.outcome }}
+          IPA: ${{ steps.ipa.outcome }}
+        run: |
+          set -euo pipefail
+          mkdir -p delivery
+          # The links, the outcomes and the first compiler errors, in one small file on a branch of its own: the run's
+          # own summary is not readable from everywhere, and this is.
+          errors=""
+          if [[ -f $RUNNER_TEMP/errors.txt ]]; then
+            errors=$(head -80 "$RUNNER_TEMP/errors.txt" | jq -Rs .)
+          else
+            errors='""'
+          fi
+          links="{}"
+          if [[ -f $RUNNER_TEMP/downloads.txt ]]; then
+            links=$(awk -F= '/^DOWNLOAD_.*_URL=/{u[$2]} /^DOWNLOAD_.*_SHA256=/{s[$2]} /^DOWNLOAD_.*_STATUS=/{t[$2]}
+              END{for(k in u) printf "%s\t%s\t%s\n", k, u[k], t[k]}' "$RUNNER_TEMP/downloads.txt" \
+              | sort | jq -Rn '[inputs | split("\t") | {(.[0]): {url: .[1], status: .[2]}}] | add // {}')
+          fi
+          jq -n \
+            --arg design "$DESIGN" --arg upstream "$UPSTREAM" \
+            --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
+            --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" --arg ipa "${IPA:-not run}" \
+            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --argjson links "$links" --argjson errors "$errors" \
+            '{at: $at, run: $run, designSource: $design, upstream: $upstream,
+              outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint, ipa: $ipa},
+              downloads: $links, firstErrors: ($errors | if . == "" then [] else split("\n") end)}' \
+            > delivery/links.json
+          git config user.name "LilyDesign delivery"
+          git config user.email "noreply@github.com"
+          git checkout --quiet --orphan lilydesign-delivery
+          git add -f delivery/links.json
+          git commit --quiet -m "LilyDesign delivery: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          git push --quiet --force origin HEAD:refs/heads/lilydesign-delivery
+          echo "recorded on lilydesign-delivery"
