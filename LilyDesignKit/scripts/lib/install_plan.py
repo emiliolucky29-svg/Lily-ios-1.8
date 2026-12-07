@@ -93,9 +93,11 @@ def check_design(manifest):
         if not isinstance(record, dict):
             die("a file record in the manifest is not an object")
         destination = record.get("destination", "")
-        if not isinstance(destination, str) or not destination.startswith("Overlay/"):
-            die("%r is not under Overlay/" % destination)
-        relative = destination[len("Overlay/"):]
+        if not isinstance(destination, str) or not destination.startswith("Overlay/App/Sources/"):
+            die("%r is not under Overlay/App/Sources/" % destination)
+        # Paths from here on are relative to App/Sources, which is where the design's tree, the adapted
+        # tree and the host's own tree all start.
+        relative = destination[len("Overlay/App/Sources/"):]
         parts = relative.split("/")
         if relative.startswith("/") or "\\" in relative or ".." in parts or "" in parts:
             die("%s is not a plain relative path" % destination)
@@ -337,7 +339,9 @@ def resolve_host_members(text, own_types, host):
     for start, end in sorted(cuts, reverse=True):
         text = text[:start] + text[end:]
     text = re.sub(r"\n{3,}", "\n\n", text)
-    empty = not re.search(r"^\s*(?:(?:public|internal|final|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias|extension|func|let|var)\b", text, re.MULTILINE)
+    # A file that declared nothing of its own and now has no extension left declares nothing at all: the
+    # host's own copy of it is the one in the build.
+    empty = not own_types and "extension " not in text
     return text, dropped, kept, empty
 
 
@@ -587,6 +591,9 @@ def build_plan(host):
         if relative in exclusions:
             left_out.append({"path": relative, "why": exclusions[relative]})
             continue
+        # Every type the design declares is prefixed and every design file that declares one is installed:
+        # a design file left out because the host has an identical copy would leave the design's other files
+        # referring to a Design… type that nothing declares.
         text = read_text(os.path.join(adapted_root, relative))
         own = set(re.findall(r"^\s*(?:(?:public|internal|final|nonisolated|package)\s+)*(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE))
         resolved, dropped, kept, empty = resolve_host_members(text, own, host)
