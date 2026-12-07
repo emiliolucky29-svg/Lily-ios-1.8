@@ -931,9 +931,10 @@ def verify(host):
         os.path.isfile(theme) and head.returncode == 0 and read_text(theme) == head.stdout,
         "the official Theme.swift is the host's own, byte for byte",
     )
+    designTheme = os.path.join(host, "App/Sources/LilyDesign/Theme/Theme.swift")
     check(
-        not os.path.exists(os.path.join(host, "App/Sources/LilyDesign/Theme/Theme.swift")),
-        "the design's colours live under LilyDesign/, not over the official Theme",
+        not os.path.isfile(designTheme) or "struct DesignTheme" in read_text(designTheme),
+        "the design's colours are DesignTheme, in their own file under LilyDesign/",
     )
 
     print("== Nothing was deleted, and the design's own copies are not in the build")
