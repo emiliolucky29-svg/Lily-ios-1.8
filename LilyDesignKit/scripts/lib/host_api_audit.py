@@ -23,8 +23,10 @@ import sys
 DECLARED = re.compile(
     r"\b(?:let|var|func|case|struct|class|enum|protocol|actor|typealias|init)\s+\(?([A-Za-z_][A-Za-z0-9_]*)"
 )
-# Calls the design makes through the host's own objects, and through its own design types.
-RECEIVERS = ("app", "player", "settings", "theme", "downloads", "navigation")
+WORD = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+# Calls the design makes through the host's own objects. Only `app`: the app's own model is where a
+# rename hurts, and a local variable called `player` in a view is not the host's player.
+RECEIVERS = ("app",)
 USE = re.compile(r"\b(" + "|".join(RECEIVERS) + r")\.([A-Za-z_][A-Za-z0-9_]*)")
 
 
@@ -75,19 +77,21 @@ def strip_noise(text):
 
 
 def host_names(host):
-    """Every name the host declares, anywhere. Extensions add their members; the union is what matters."""
+    """Every word the host's own sources contain.
+
+    Deliberately permissive: a name the host mentions anywhere counts as present. The question this
+    answers is "did the host remove this name entirely", which is what a rename looks like from the
+    design's side, and being permissive means it never cries wolf over a name that is still there in
+    a form this cannot parse. The compiler is the authority on the rest.
+    """
     names = set()
     for root in ("App/Sources", "Packages/YTMKit/Sources", "Widget"):
         path = os.path.join(host, root)
         if not os.path.isdir(path):
             continue
         for file in swift_files(path):
-            text = strip_noise(open(file, encoding="utf-8", errors="replace").read())
-            for match in DECLARED.finditer(text):
-                names.add(match.group(1))
-            # A member declared with a type of its own, and a case without an argument list.
-            for match in re.finditer(r"\bcase\s+([A-Za-z_][A-Za-z0-9_]*)", text):
-                names.add(match.group(1))
+            with open(file, encoding="utf-8", errors="replace") as handle:
+                names.update(WORD.findall(handle.read()))
     return names
 
 

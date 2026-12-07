@@ -32,9 +32,20 @@ import SwiftUI
 struct RootView: View {
     var body: some View {
         TabView {
-            TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
-            TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
+            Tab(value: AppTab.home) {
+                TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
+            }
+            Tab(value: AppTab.explore) {
+                TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
+            }
+            Tab(value: AppTab.library) {
+                TabRoot(tab: .library, transition: transition) { LibraryScreen() }
+            }
+            Tab(value: AppTab.history) {
+                TabRoot(tab: .history, transition: transition) { HistoryScreen() }
+            }
         }
+        .fullScreenCover(item: presented { $0 == .nowPlaying }) { SheetContent(sheet: $0) }
         .environment(\.theme, app.theme)
     }
 
@@ -80,14 +91,6 @@ struct TabRoot<Content: View>: View {
             }
         }
     }
-}
-
-struct LibraryTab: View {
-    var body: some View { LibraryScreen() }
-}
-
-struct HistoryTab: View {
-    var body: some View { HistoryScreen() }
 }
 SWIFT
     cat > "$root/App/Sources/Theme/Theme.swift" <<'SWIFT'
@@ -191,7 +194,7 @@ replaced=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["count
 [[ $replaced -eq 0 ]] && ok "no official file replaced" || bad "$replaced official file(s) replaced"
 grep -q 'DesignNowPlayingScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "RootView presents the design's player" || bad "the player anchor did not apply"
 grep -q 'environment(\\\.designTheme' "$host/App/Sources/Shell/RootView.swift" && ok "RootView sets the design's theme" || bad "the theme anchor did not apply"
-grep -q 'DesignLibraryScreen()' "$host/App/Sources/Shell/TabRoot.swift" && ok "Library is the design's" || bad "the Library anchor did not apply"
+grep -q 'DesignLibraryScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "Library is the design's" || bad "the Library anchor did not apply"
 [[ $(git -C "$host" show HEAD:App/Sources/Theme/Theme.swift | shasum -a 256) == $(shasum -a 256 < "$host/App/Sources/Theme/Theme.swift") ]] \
     && ok "the official Theme is untouched" || bad "the official Theme changed"
 

@@ -121,6 +121,23 @@ jobs:
           { echo '### Install'; echo '```'; tail -30 "$RUNNER_TEMP/install.log"; echo '```'
             echo '### Verify'; echo '```'; cat "$RUNNER_TEMP/verify.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Say what the audit found, where the log's end can be read
+        if: always()
+        run: |
+          set -euo pipefail
+          if [[ -s $RUNNER_TEMP/audit.log ]]; then
+            echo '== Host API audit, again'
+            cat "$RUNNER_TEMP/audit.log"
+          fi
+          if [[ -s $RUNNER_TEMP/plan.log ]]; then
+            echo '== The plan'
+            tail -5 "$RUNNER_TEMP/plan.log"
+          fi
+          if [[ -s $RUNNER_TEMP/verify.log ]]; then
+            echo '== The verifier'
+            cat "$RUNNER_TEMP/verify.log"
+          fi
+
       - name: Keep the plan, the report and the logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
