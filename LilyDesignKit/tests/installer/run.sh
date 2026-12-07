@@ -14,9 +14,11 @@ trap 'rm -rf "$work"' EXIT
 
 passed=0
 failed=0
+failures=()
 note() { printf '\n== %s\n' "$*"; }
 ok() { printf '  PASS  %s\n' "$*"; passed=$((passed + 1)); }
-bad() { printf '  FAIL  %s\n' "$*"; failed=$((failed + 1)); }
+bad() { printf '  FAIL  %s\n' "$*"; failures+=("$*"); failed=$((failed + 1)); }
+detail() { printf '        %s\n' "$*"; failures+=("    $*"); }
 
 # ---------------------------------------------------------------- the fixture
 
@@ -173,7 +175,12 @@ host="$work/install"
 fixture "$host"
 output=$(install "$host")
 status=$?
-[[ $status -eq 0 ]] && ok "the install succeeded" || { bad "the install failed"; printf '%s\n' "$output" | tail -20; }
+if [[ $status -ne 0 ]]; then
+    bad "the install failed"
+    printf '%s\n' "$output" | tail -30
+    while IFS= read -r line; do detail "install said: $line"; done < <(printf '%s\n' "$output" | tail -15)
+fi
+[[ $status -eq 0 ]] && ok "the install succeeded"
 report="$host/.lilydesign/install-report.json"
 [[ -f $report ]] && ok "the install wrote its report" || bad "no install report"
 added=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["counts"]["added"])' "$report" 2>/dev/null || echo 0)
@@ -294,4 +301,8 @@ printf '%s\n' "$output" | grep -q 'manifest' && ok "the diagnosis names the mani
 
 note "The result"
 printf '\n%d passed, %d failed\n' "$passed" "$failed"
-[[ $failed -eq 0 ]] || exit 1
+if [[ $failed -gt 0 ]]; then
+    printf '\nEvery failure, in order:\n'
+    printf '  %s\n' "${failures[@]}"
+    exit 1
+fi
