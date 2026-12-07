@@ -67,6 +67,49 @@ def split(src):
     return "".join(code), literals, comments
 
 
+def without_removed_blocks(src, removed):
+    """The design's file with the blocks the adaptation deliberately removed taken out.
+
+    `Theme.swift` repeats two extensions the official file already declares; the adaptation removes
+    them, and their comments and numbers with them. That is a documented removal, not a rename that
+    reached too far, so the comparison is made against the file with exactly those blocks gone.
+    """
+    if not removed:
+        return src
+    out = src
+    # Re-found each time, as cutting one block moves the ones after it.
+    while True:
+        found = None
+        for match in re.finditer(r"^[ \t]*(?:nonisolated[ \t]+)?extension[ \t]+([A-Za-z_][A-Za-z0-9_]*)", out, re.MULTILINE):
+            type_name = match.group(1)
+            opening = out.find("{", match.end())
+            if opening < 0:
+                continue
+            depth, end = 0, None
+            for index in range(opening, len(out)):
+                if out[index] == "{":
+                    depth += 1
+                elif out[index] == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = index + 1
+                        while end < len(out) and out[end] in " \t":
+                            end += 1
+                        if end < len(out) and out[end] == "\n":
+                            end += 1
+                        break
+            if end is None:
+                continue
+            body = out[match.start():end]
+            members = re.findall(r"\b(?:let|var|func)\s+([A-Za-z_][A-Za-z0-9_]*)", body)
+            if members and all("%s.%s" % (type_name, member) in removed for member in members):
+                found = (match.start(), end)
+                break
+        if not found:
+            return out
+        out = out[:found[0]] + out[found[1]:]
+
+
 def files(root):
     for base, _dirs, names in os.walk(root):
         for name in sorted(names):
@@ -85,13 +128,22 @@ def main():
     problems = []
     checked = 0
     renamed = set()
+    # What the adaptation removed on purpose, per file, from its own report.
+    removed_by_file = {}
+    report_path_kit = os.path.join(kit, "docs", "adaptation-report.json")
+    if os.path.isfile(report_path_kit):
+        report = json.load(open(report_path_kit, encoding="utf-8"))
+        for entry in report.get("files", []):
+            if entry.get("removed"):
+                removed_by_file[entry["file"]] = set(entry["removed"])
     for relative in sorted(files(adapted)):
         source = os.path.join(overlay, relative)
         if not os.path.isfile(source):
             problems.append("%s is adapted but not in Overlay/" % relative)
             continue
         checked += 1
-        before_code, before_literals, before_comments = split(open(source, encoding="utf-8").read())
+        design = without_removed_blocks(open(source, encoding="utf-8").read(), removed_by_file.get(relative, set()))
+        before_code, before_literals, before_comments = split(design)
         after_code, after_literals, after_comments = split(open(os.path.join(adapted, relative), encoding="utf-8").read())
 
         if before_literals != after_literals:
