@@ -27,8 +27,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: lily-design-${{ github.ref }}
-  cancel-in-progress: true
+  # One build at a time, and a new push waits rather than cancelling the one ahead of it. Cancelling is what kept
+  # this job from ever running: each push to the branch replaced the queued macOS job with a newer one, which then
+  # replaced itself again, so the queue was never reached.
+  group: lily-design-delivery
+  cancel-in-progress: false
 
 defaults:
   run:
