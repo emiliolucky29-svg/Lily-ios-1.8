@@ -205,7 +205,12 @@ status=$?
 note "The verifier passes on a good install"
 output=$(bash "$here/scripts/verify-lily-design.sh" --host "$host" 2>&1)
 status=$?
-[[ $status -eq 0 ]] && ok "the verifier passed" || { bad "the verifier failed"; printf '%s\n' "$output" | grep FAIL | head -10; }
+if [[ $status -ne 0 ]]; then
+    bad "the verifier failed"
+    printf '%s\n' "$output" | grep -E 'FAIL' | head -10
+    while IFS= read -r line; do detail "verify said: $line"; done < <(printf '%s\n' "$output" | grep -E 'FAIL' | head -10)
+fi
+[[ $status -eq 0 ]] && ok "the verifier passed"
 
 note "The verifier fails when a design file is edited by hand"
 echo "// a change nobody recorded" >> "$host/App/Sources/LilyDesign/NowPlaying/NowPlayingScreen.swift"
