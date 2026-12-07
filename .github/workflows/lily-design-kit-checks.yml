@@ -1,8 +1,8 @@
 # The kit's checks that need no Xcode: extraction, adaptation, the installer's own tests, the plan against a
-# real official checkout, and the audit of what the design asks of the host.
+# real official checkout, the audit of what the design asks of the host, and the kit itself packed and published.
 #
-# This runs in a couple of minutes on a Linux runner, so the slow and queue-prone macOS run is spent on what
-# only a Mac can do: compiling and packaging. Everything here is a real check, not a report.
+# This runs in a couple of minutes on a Linux runner, so the kit is downloadable whatever the Mac queue does. What
+# it proves is structural: the files, the hashes, the install, the anchors, the verifier. It does not compile.
 name: Lily design kit checks
 
 on:
@@ -27,7 +27,9 @@ env:
   KIT: LilyDesignKit
   HOST: host
   DESIGN_REF: 0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0
-  UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+  # Pinned to the full commit, not to main: a moving target turns every fix into a new problem, and the
+  # second reference is tried on purpose, later, with the same kit.
+  UPSTREAM_REF: 36221093f07f0f1d97b1bba52baf3bfa2191c268
   OFFICIAL: https://github.com/Visxoz/Lily-ios.git
 
 jobs:
@@ -35,11 +37,21 @@ jobs:
     name: Extraction, adaptation, installer, plan
     runs-on: ubuntu-latest
     timeout-minutes: 20
+    # Write, only so the provisional kit and its hashes can be recorded on the delivery branch.
+    permissions:
+      contents: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
+
+      - name: The official commit this run is about
+        id: refs
+        run: |
+          set -euo pipefail
+          echo "upstream=$UPSTREAM_REF" >> "$GITHUB_OUTPUT"
+          echo "official $UPSTREAM_REF" | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: The toolchain this job uses
         run: |
@@ -138,13 +150,99 @@ jobs:
             cat "$RUNNER_TEMP/verify.log"
           fi
 
+      - name: Follow every design file from its blob to where it ends up
+        if: always()
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/inventory-files.sh" --host "$PWD/$HOST" --out "$RUNNER_TEMP/file-inventory.json" \
+            2>&1 | tee "$RUNNER_TEMP/inventory.log" || true
+          { echo '### Every design file'; echo '```'; cat "$RUNNER_TEMP/inventory.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Pack the kit, which needs no Xcode at all
+        id: pack
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+            2>&1 | tee "$RUNNER_TEMP/package.log"
+          { echo '### The kit'; echo '```'; cat "$RUNNER_TEMP/package.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the kit, and prove the link serves it
+        id: publish
+        run: |
+          set -euo pipefail
+          file="$RUNNER_TEMP/LilyDesignKit-source.zip"
+          sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
+          size=$(wc -c < "$file" | tr -d ' ')
+          url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
+            https://catbox.moe/user/api.php 2>/dev/null || true)
+          if [[ $url != https://* ]]; then
+            url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
+              https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
+          fi
+          [[ $url == https://* ]] || { echo "::error::the kit could not be uploaded"; exit 1; }
+          # A link nobody has fetched is not a delivery: it is downloaded again and compared.
+          curl -sSL --max-time 1800 -o "$RUNNER_TEMP/served.zip" "$url"
+          served=$(shasum -a 256 "$RUNNER_TEMP/served.zip" | cut -d' ' -f1)
+          if [[ $served != "$sha" ]]; then
+            echo "::error::the served file is $served, not the $sha that was uploaded"
+            exit 1
+          fi
+          echo "KIT_URL=$url" >> "$GITHUB_OUTPUT"
+          echo "KIT_SHA256=$sha" >> "$GITHUB_OUTPUT"
+          echo "KIT_BYTES=$size" >> "$GITHUB_OUTPUT"
+          {
+            echo '### The kit, downloadable now'
+            echo ''
+            echo "**$url**"
+            echo ''
+            echo "SHA-256 \`$sha\` — $size bytes, downloaded again and compared."
+            echo ''
+            echo 'This is the provisional kit: extracted, adapted, installed and verified on a real official'
+            echo 'checkout, and **not compiled**. The macOS job is the one that compiles it.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the kit and what was proved, where it can be read
+        if: always()
+        env:
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+        run: |
+          set -euo pipefail
+          at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          mkdir -p "$RUNNER_TEMP/record"
+          plan='{}'
+          [[ -s $RUNNER_TEMP/install-plan.json ]] && plan=$(jq '{counts, notInstalled: (.notInstalled | length)}' "$RUNNER_TEMP/install-plan.json")
+          inventory='{}'
+          [[ -s $RUNNER_TEMP/file-inventory.json ]] && inventory=$(jq '.totals' "$RUNNER_TEMP/file-inventory.json")
+          jq -n \
+            --arg at "$at" --arg upstream "$UPSTREAM" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg url "${{ steps.publish.outputs.KIT_URL }}" \
+            --arg sha "${{ steps.publish.outputs.KIT_SHA256 }}" \
+            --arg bytes "${{ steps.publish.outputs.KIT_BYTES }}" \
+            --argjson plan "$plan" --argjson inventory "$inventory" \
+            '{at: $at, run: $run, upstream: $upstream, kind: "provisional",
+              kit: {url: $url, sha256: $sha, bytes: ($bytes | tonumber?), verifiedByDownload: true, compiled: false},
+              installPlan: $plan, inventory: $inventory}' > "$RUNNER_TEMP/record/provisional.json"
+          cd "$RUNNER_TEMP/record"
+          git init --quiet
+          git config user.name "Lily design kit"
+          git config user.email "noreply@github.com"
+          git add provisional.json
+          git commit --quiet -m "Provisional kit for ${UPSTREAM:0:12} at $at"
+          git push --quiet --force \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            HEAD:refs/heads/lilydesign-delivery
+          echo "recorded on the lilydesign-delivery branch"
+
       - name: Keep the plan, the report and the logs
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: LilyDesign-kit-checks
           path: |
+            ${{ runner.temp }}/LilyDesignKit-source.zip
             ${{ runner.temp }}/install-plan.json
+            ${{ runner.temp }}/file-inventory.json
             ${{ runner.temp }}/host-api.json
             ${{ runner.temp }}/*.log
           if-no-files-found: warn

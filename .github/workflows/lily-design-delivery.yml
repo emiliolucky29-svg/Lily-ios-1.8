@@ -42,7 +42,9 @@ env:
   KIT: LilyDesignKit
   HOST: host
   DESIGN_REF: 0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0
-  UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+  # Pinned, not main: a moving target turns each fix into a different problem. The second reference is tried
+  # later, on purpose, with the same kit.
+  UPSTREAM_REF: 36221093f07f0f1d97b1bba52baf3bfa2191c268
   OFFICIAL: https://github.com/Visxoz/Lily-ios.git
 
 jobs:
@@ -113,27 +115,43 @@ jobs:
           bash "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
           { echo '### Adaptation'; echo '```'; cat "$RUNNER_TEMP/adapt.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Plan the install, without writing anything
-        id: plan
+      - name: Take the kit the Linux job packed for this commit
+        id: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          before=$(git -C "$HOST" status --porcelain=v1 -z --untracked-files=all | shasum -a 256 | cut -d' ' -f1)
-          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" --dry-run \
-            --plan-out "$RUNNER_TEMP/install-plan.json" 2>&1 | tee "$RUNNER_TEMP/plan.log"
-          after=$(git -C "$HOST" status --porcelain=v1 -z --untracked-files=all | shasum -a 256 | cut -d' ' -f1)
-          if [[ $before != "$after" ]]; then
-            echo "::error::the dry run changed the host: $before became $after"
-            exit 1
+          # The same kit, not a second one packed here: the Linux job already packed this commit's sources and
+          # published them, and the build has to be the build of that ZIP. Its artifact is fetched by name.
+          mkdir -p "$RUNNER_TEMP/from-linux"
+          if gh run download --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+               --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-linux" 2>/dev/null \
+             && [[ -s $RUNNER_TEMP/from-linux/LilyDesignKit-source.zip ]]; then
+            cp "$RUNNER_TEMP/from-linux/LilyDesignKit-source.zip" "$RUNNER_TEMP/LilyDesignKit-source.zip"
+            echo "source=the Linux job's artifact for this commit" | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "the Linux job's artifact is not there yet; packing the same sources here" | tee -a "$GITHUB_STEP_SUMMARY"
+            bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+              2>&1 | tee "$RUNNER_TEMP/package.log"
           fi
-          echo "dry run: the host is unchanged" | tee -a "$GITHUB_STEP_SUMMARY"
+          sha=$(shasum -a 256 "$RUNNER_TEMP/LilyDesignKit-source.zip" | cut -d' ' -f1)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "kit sha256 $sha" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: Install into the official checkout, and verify it
+      - name: Install the ZIP, into this host, and verify it
         id: install
         run: |
           set -euo pipefail
-          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
-          bash "$KIT/scripts/verify-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/verify.log"
-          { echo '### Install'; echo '```'; tail -40 "$RUNNER_TEMP/install.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          # Unpacked into a directory of its own, so what is installed is what the ZIP holds, not this checkout.
+          rm -rf "$RUNNER_TEMP/unpacked"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP/LilyDesignKit-source.zip" -d "$RUNNER_TEMP/unpacked"
+          kit="$RUNNER_TEMP/unpacked/$(basename "$KIT")"
+          [[ -d $kit ]] || { echo "::error::the ZIP has no $(basename "$KIT") folder"; exit 1; }
+          bash "$kit/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          bash "$kit/scripts/verify-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          { echo '### Install, from the ZIP'; echo '```'; tail -40 "$RUNNER_TEMP/install.log"; echo '```'
+            echo '### Verify'; echo '```'; cat "$RUNNER_TEMP/verify.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Install a second time, which must change nothing
         run: |
@@ -147,11 +165,11 @@ jobs:
           fi
           echo "a second install changed nothing" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: The kit's own tests
+      - name: The kit's own tests, from the unpacked ZIP
         id: kit_tests
         continue-on-error: true
         run: |
-          cd "$KIT"
+          cd "$RUNNER_TEMP/unpacked/$(basename "$KIT")"
           swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
 
       - name: The official app's tests
@@ -205,13 +223,6 @@ jobs:
           ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-Unsigned.ipa > Lily-Custom-Unsigned.ipa.sha256 )
           echo "result=passed" >> "$GITHUB_OUTPUT"
 
-      - name: Pack the kit, after every fix above
-        id: pack
-        run: |
-          set -euo pipefail
-          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
-            2>&1 | tee "$RUNNER_TEMP/package.log"
-
       - name: The ZIP's gate, from the ZIP itself into a second clean checkout
         id: zip_gate
         continue-on-error: true
@@ -219,6 +230,10 @@ jobs:
           UPSTREAM: ${{ steps.refs.outputs.upstream }}
         run: |
           set -euo pipefail
+          # No repacking here on purpose: the ZIP that is installed, built and shipped is the one the build above
+          # used, byte for byte. A ZIP packed after a fix would be a different kit from the one that compiled.
+          echo "the ZIP is $(shasum -a 256 "$RUNNER_TEMP/LilyDesignKit-source.zip" | cut -d' ' -f1)" \
+            | tee -a "$GITHUB_STEP_SUMMARY"
           scratch="$RUNNER_TEMP/gate"
           rm -rf "$scratch"
           mkdir -p "$scratch"
