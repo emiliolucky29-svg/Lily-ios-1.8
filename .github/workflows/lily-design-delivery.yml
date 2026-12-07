@@ -265,8 +265,7 @@ jobs:
           IPA: ${{ steps.ipa.outcome }}
         run: |
           set -euo pipefail
-          # The one place a run's own result can be read afterwards from anywhere: a small file on a branch that holds
-          # nothing else. main, the release path and the tags are never touched.
+          at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           mkdir -p "$RUNNER_TEMP/record"
           errors='[]'
           if [[ -s $RUNNER_TEMP/errors.txt ]]; then
@@ -286,7 +285,7 @@ jobs:
               }' "$RUNNER_TEMP/downloads.txt" | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
           fi
           jq -n \
-            --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$at" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
             --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
             --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" --arg ipa "${IPA:-not run}" \
@@ -299,51 +298,9 @@ jobs:
           git config user.name "Lily design delivery"
           git config user.email "noreply@github.com"
           git add links.json
-          git commit --quiet -m "Delivery for ${UPSTREAM:0:12} at ${at}"
-          git push --quiet --force "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" HEAD:refs/heads/lilydesign-delivery
+          git commit --quiet -m "Delivery for ${UPSTREAM:0:12} at $at"
+          # The checkout runs without persisted credentials, so the token goes in the URL for this one push.
+          git push --quiet --force \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            HEAD:refs/heads/lilydesign-delivery
           echo "recorded on the lilydesign-delivery branch"
-
-      - name: Record the result on the delivery branch
-        if: always()
-        env:
-          DESIGN: ${{ steps.refs.outputs.design }}
-          UPSTREAM: ${{ steps.refs.outputs.upstream }}
-          BUILD: ${{ steps.build.outcome }}
-          KIT_TESTS: ${{ steps.kit_tests.outcome }}
-          HOST_TESTS: ${{ steps.host_tests.outcome }}
-          LINT: ${{ steps.lint.outcome }}
-          IPA: ${{ steps.ipa.outcome }}
-        run: |
-          set -euo pipefail
-          mkdir -p delivery
-          # The links, the outcomes and the first compiler errors, in one small file on a branch of its own: the run's
-          # own summary is not readable from everywhere, and this is.
-          errors=""
-          if [[ -f $RUNNER_TEMP/errors.txt ]]; then
-            errors=$(head -80 "$RUNNER_TEMP/errors.txt" | jq -Rs .)
-          else
-            errors='""'
-          fi
-          links="{}"
-          if [[ -f $RUNNER_TEMP/downloads.txt ]]; then
-            links=$(awk -F= '/^DOWNLOAD_.*_URL=/{u[$2]} /^DOWNLOAD_.*_SHA256=/{s[$2]} /^DOWNLOAD_.*_STATUS=/{t[$2]}
-              END{for(k in u) printf "%s\t%s\t%s\n", k, u[k], t[k]}' "$RUNNER_TEMP/downloads.txt" \
-              | sort | jq -Rn '[inputs | split("\t") | {(.[0]): {url: .[1], status: .[2]}}] | add // {}')
-          fi
-          jq -n \
-            --arg design "$DESIGN" --arg upstream "$UPSTREAM" \
-            --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
-            --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" --arg ipa "${IPA:-not run}" \
-            --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
-            --argjson links "$links" --argjson errors "$errors" \
-            '{at: $at, run: $run, designSource: $design, upstream: $upstream,
-              outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint, ipa: $ipa},
-              downloads: $links, firstErrors: ($errors | if . == "" then [] else split("\n") end)}' \
-            > delivery/links.json
-          git config user.name "LilyDesign delivery"
-          git config user.email "noreply@github.com"
-          git checkout --quiet --orphan lilydesign-delivery
-          git add -f delivery/links.json
-          git commit --quiet -m "LilyDesign delivery: $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git push --quiet --force origin HEAD:refs/heads/lilydesign-delivery
-          echo "recorded on lilydesign-delivery"

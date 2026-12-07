@@ -108,17 +108,32 @@ else
 fi
 
 echo "== The host's own files are otherwise untouched"
-# The overlay's own paths, the adapter, RootView's one composition line and the report may differ from HEAD. Anything
-# else means the install reached further than it should have.
-allowed='^(App/Sources/Shell/RootView\.swift|App/Sources/Pages/PageScreen\.swift|App/Sources/LilyDesign/|\.lilydesign/)'
+# The paths the install is allowed to touch: the overlay's own, mapped from the kit to the host (App/Sources/…), the
+# adapter, the two one-line composition points and the report. Anything else means the install reached further than it
+# should have.
+allowed=(
+    "App/Sources/Shell/RootView.swift"
+    "App/Sources/Pages/PageScreen.swift"
+    "App/Sources/LilyDesign/LilyDesignBridge.swift"
+)
 overlayPaths=$(mktemp)
-find "$here/Overlay/App/Sources" -name '*.swift' | sed -e "s|^$here/||" -e 's|Theme/Theme\.swift$|Theme/DesignTheme.swift|' > "$overlayPaths"
-changed=$(git -C "$host" status --porcelain | awk '{print $2}' | grep -vE "$allowed" | grep -vFf "$overlayPaths" || true)
+find "$here/Overlay/App/Sources" -name '*.swift' \
+    | sed -e "s|^$here/Overlay/||" -e 's|Theme/Theme\.swift$|Theme/DesignTheme.swift|' > "$overlayPaths"
+unexpected=""
+while IFS= read -r path; do
+    [[ -z $path ]] && continue
+    case $path in .lilydesign/*) continue ;; esac
+    if grep -qxF "$path" "$overlayPaths"; then continue; fi
+    skip=0
+    for entry in "${allowed[@]}"; do [[ $path == "$entry" ]] && skip=1; done
+    [[ $skip -eq 1 ]] && continue
+    unexpected+="$path"$'\n'
+done < <(git -C "$host" status --porcelain -uall | cut -c4-)
 rm -f "$overlayPaths"
-if [[ -z $changed ]]; then
+if [[ -z $unexpected ]]; then
     pass "only the overlay's own paths, the adapter and RootView's composition point changed"
 else
-    printf '%s\n' "$changed" >&2
+    printf '%s' "$unexpected" >&2
     fail "the install changed files it should not have"
 fi
 
