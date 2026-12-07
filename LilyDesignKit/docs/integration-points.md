@@ -2,129 +2,98 @@
 
 Everything the kit does to a Lily checkout, where it does it, and why. Two rules shape it:
 
-1. **No directory is removed.** Each of the design's files either replaces an official file at the same path or is new.
-2. **Every replaced file is named**, with the SHA-256 of the official file it displaced, so nothing disappears quietly.
+1. **No official file is replaced, and none is removed.** Every one of the design's files is added under
+   `App/Sources/LilyDesign/`, with the design's own type names.
+2. **Every official file written is an entry in `Integration/composition.json`**, with the text it expects and
+   how often, so an upstream change stops the install instead of editing the wrong place.
 
-## How the overlay is sorted
+## 1. `App/Sources/LilyDesign/**` — added
 
-The overlay mirrors `App/Sources`. The installer decides per file, against the host as it is:
+`Adapted/App/Sources` is copied there, file for file, 91 files at the checkpoint this kit was built from
+(`docs/extraction-manifest.json` names each one, with the blob, length and SHA-256 it was extracted from).
 
-| Case | What happens | Why |
-|---|---|---|
-| the host has a file at that path | the design's file replaces it | the type it declares is one we redesigned (`NowPlayingScreen`, `LyricsPanel`, `Theme`…) |
-| the host has nothing there | the design's file is added | a view only we have (`PlayerBar`, `PlayerPhonePresentation`, `AlbumPalette`…) |
+The path is the design's own, so a file of the same name in the host — `Theme/Theme.swift`,
+`Pages/PageScreen.swift`, `NowPlaying/PlayerBar.swift` — is never touched. The types inside are the design's
+own too, prefixed at adaptation: `DesignTheme`, `DesignPageScreen`, `DesignNowPlayingScreen`,
+`DesignPlayerBar`…
 
-Both lists are written to `<host>/.lilydesign/install-report.json`, with each replaced file's official hash.
-`docs/inventory.md` prints the same split before anything is installed.
-
-**The consequence, stated plainly:** the official Home, Search and Settings screens then draw with our `Theme`,
-`Icons`, `Metrics` and shared components, because those types are ours now. They are a superset — the official screens
-compile against them — but it is a change to surfaces this kit was not asked to redesign. If that is not wanted,
-narrow `manifest/files.tsv` to the player's own directories and reconcile the two `Theme`s by hand.
-
-## 1. `App/Sources/{Theme,Components,NowPlaying,Pages,Library}` — replaced or added
-
-See above. Nothing references the directories by name: the host's target uses a
-`PBXFileSystemSynchronizedRootGroup` over `App/` (`Lily.xcodeproj/project.pbxproj`, the `AA…S01` group), so a new file
-is compiled without the project being edited. If upstream ever replaces that group with an explicit file list, the
-installer stops with a diagnosis rather than installing a kit that will not compile.
+**The consequence, stated plainly:** the host's `Theme`, `PageScreen`, `PlayerBar`, `LibraryScreen`,
+`MiniPlayer` and every other type the design also declares stay compiled, with their own code, and the
+official screens that read them keep working exactly as they did. The design's screens are entries beside
+them, reached at the composition points below.
 
 ## 2. `App/Sources/LilyDesign/LilyDesignBridge.swift` — added
 
-The adapter, in a directory of its own, compiled with the target like everything else under `App/`.
+`Integration/LilyHostAdapter/LilyDesignBridge.swift`, compiled with the target. It is one extension:
+`AppModel.designTheme`, the design's colours read from the app's own settings, artwork and appearance. It
+writes nothing and owns nothing.
 
-## 3. `App/Sources/Shell/RootView.swift` — one line
+## 3. The composition points — the whole list
 
-```swift
-case .nowPlaying:
-    NowPlayingScreen()
-        .navigationTransition(.zoom(sourceID: app.tab, in: transition))
-```
+`Integration/composition.json` is the machine-readable copy, and `scripts/install-lily-design.sh` applies it.
+Each entry below is the complete text of the change in one official file.
 
-becomes
+| id | file | expected | the change |
+|---|---|---|---|
+| `root-design-theme` | `App/Sources/Shell/RootView.swift` | `.environment(\.theme, app.theme)`, once | the line `.environment(\.designTheme, app.designTheme)` is added after it |
+| `root-now-playing` | `App/Sources/Shell/RootView.swift` | `NowPlayingScreen()`, once | becomes `DesignNowPlayingScreen()` |
+| `root-pages` | `App/Sources/Shell/RootView.swift` | `PageScreen(route:`, twice | becomes `DesignPageScreen(route:` |
+| `tab-pages` | `App/Sources/Shell/TabRoot.swift` | `PageScreen(route: route)`, once | becomes `DesignPageScreen(route: route)` |
+| `tab-library` | `App/Sources/Shell/TabRoot.swift` | `LibraryScreen()`, once | becomes `DesignLibraryScreen()` |
+| `tab-history` | `App/Sources/Shell/TabRoot.swift` | `HistoryScreen()`, once | becomes `DesignHistoryScreen()` |
+| `tab-downloads` | `App/Sources/Shell/TabRoot.swift` | `DownloadsScreen()`, once | becomes `DesignDownloadsScreen()` |
+| `tab-mini-player` | `App/Sources/Shell/TabRoot.swift` | `MiniPlayer(tab: tab, transition: transition)`, once | becomes `DesignMiniPlayer(tab: tab, transition: transition)` |
 
-```swift
-case .nowPlaying:
-    LilyDesignNowPlaying()
-        .navigationTransition(.zoom(sourceID: app.tab, in: transition))
-```
+That is eight anchors, in two files, and nothing else. Why each is safe:
 
-`LilyDesignNowPlaying` is `NowPlayingScreen()` with the design's `DesignModel` in the environment. The zoom, the sheet
-and the app's environment are unchanged. The installer requires exactly one `NowPlayingScreen()` in that file and
-refuses otherwise, which is the signal that upstream moved the player's presentation.
+- **`\.theme` is left alone.** Every official screen keeps reading the app's own theme; the design's screens
+  read `\.designTheme`, which is set once, in `RootView`.
+- **The official presentation of Now Playing stays compiled.** `SheetContent` no longer presents it, and
+  Settings still previews it, so the official screen is not made unreachable.
+- **The host's newest routes stay official.** `TabRoot` handles `.downloads`, `.yourFiles`,
+  `.releaseRadar`, `.replay`, `.folder` and `.localPlaylist` in its own cases above the `default:` the kit
+  edits, so folders, imports, Your files, Replay and Release Radar keep their own screens and their own code.
+- **`MiniPlayer` keeps declaring `shown(on:in:)` and `room`.** The design's `DesignMiniPlayer` declares both
+  with the same meaning, because `TabRoot`'s `BarRoom` reads them for the page inset; the anchor is the
+  presentation only, not those members.
 
-## 4. `PageBody` — one line, for the page actions
+## 4. What the design's screens read from the host
 
-The app builds its `PageModel` inside `PageBody`, one per screen. The page actions need *that* model, because an edit
-must land on the page the reader is looking at as well as on the cached copy. So `PageBody.body` gains:
+`AppModel` — `app.player`, `app.pageCache`, `app.settings`, `app.artwork`, `app.open(_:)`, `app.sheet`,
+`app.rate(_:)`, `app.pinned` and the rest — plus `Route`, `Page`, `Section`, `Card`, `Track`,
+`PlaylistPrivacy`, `ImagePipeline` and `ArtworkPalette` from `YTMCore`, and `PlayerController`, `Queue`,
+`Settings`, `SleepTimer`, `Downloads` from the packages beside it.
 
-```swift
-.onAppear { LilyDesignPageRegistry.register(model, for: route) }
-```
-
-`LilyDesignPageRegistry` is in the adapter. It holds the model weakly, and falls back to a model seeded from the host's
-cached page when a menu is used away from the page. **This is the second and last edit to an official file**, and it is
-one line. Without it the page actions would update the cache and leave the screen behind, which is worse than not
-having them.
-
-## The 46 replaced files, and what happens to what they had
-
-The install replaces an official file wherever the design has one at the same path. That is a real risk, so it is
-checked rather than trusted:
-
-`scripts/compare-replaced-files.sh` reads each official file from the host's `HEAD`, extracts the declarations it makes
-(types, functions, properties, cases) and reports the ones the design's version does not declare. Every entry it prints
-is a place where the design may have dropped something official still needs. It is a declaration-level filter, not a
-verdict: it cannot see that a body changed, so the entries are reviewed by hand and the outcome goes in
-`docs/feature-coverage.json`.
-
-The three outcomes, and what each demands:
-
-| Outcome | What it means | What to do |
-|---|---|---|
-| the design's version is a superset | every official declaration is still there | nothing; the design is the official file with our drawing |
-| official gained a member the design lacks | a capability the official screen offered | port it into the design's file, or reach it through an official surface, and record which |
-| official changed a body the design also changed | both sides edited the same logic | keep the design's presentation and take the official behaviour, line by line |
-
-The known case is `Theme`: official has `accentGradient`, `greetingGradient`, `accentBlend` and `titleShade`, which our
-version never had. That is why the design's colours are `DesignTheme` in their own file and the official `Theme` is
-never replaced — the verifier checks that it still carries `accentGradient`.
-
-Official's newer files — `Replay*`, folders, imports, `LyricShare`, `LyricVideo`, `ChaptersPanel`, `NowPlayingTopBar`,
-`PhoneLyrics`, `SungText`, `LyricCard`, `TrackSwipe`, `CreditsSheet`, `VersionsSheet`, `EpisodeMark`, `FastScroller`,
-`TrackSelection` — are **not** in the design's overlay, so they are never replaced and stay in the build. What they
-lack is an entry point from the design's screens, which is a separate question from whether the file survived.
+That is the dependency this kit is honest about: the design's views are **not** a standalone library, and
+`docs/architecture.md` says so, with what a port to the contracts would cost.
 
 ## 5. Nothing else
 
-- **No `project.pbxproj` edit.** See above.
-- **No `Package.swift` edit.** The views compile in the host target; the package's targets are built by `swift test`.
+- **No `project.pbxproj` edit.** The host's target compiles `App/` as a `PBXFileSystemSynchronizedRootGroup`,
+  so a file added under `App/Sources/LilyDesign` is compiled without the project being touched. An upstream
+  that replaces that group with an explicit file list stops the installer with a diagnosis.
+- **No `Package.swift` edit.** The design's views compile in the host target; the kit's Swift package is
+  built and tested on its own, and is not linked into the app in 0.3.0.
 - **No entitlements, bundle identifier, App Group or Keychain change.** The design reads no new capability.
-- **No new resource.** SF Symbols, our own icon paths and colour maths; no asset, string or font catalogue.
-- **No removed file.** The kit never deletes anything the host has.
+- **No new resource.** SF Symbols, the design's own icon paths and its colour maths; no asset, string or font
+  catalogue.
+- **No file removed, and no directory removed.**
 
-## What upstream has that our base did not
+## What the first real build has to prove
 
-Official `main` has moved well beyond the commit our design was made on. These are present there and absent from the
-design's source, and the list is what the first real build has to be judged against:
+The compiler, not this document, decides whether the design's views meet the host's current API. The run
+records every error in `links.json`, and `docs/verification.md` says which stages ran and what they returned.
+The list below is what a port would have to answer for, in this order:
 
-| Official area | What the design does today |
+| Area | What the host has that the design's base did not |
 |---|---|
-| `Replay*`, `LibraryChips`, `LibraryShortcuts`, folders, imports, `YourFilesScreen` | untouched: the design's `LibraryScreen` replaces the official one, so these screens are unreachable from Library |
-| `LyricShare`, `LyricShareSheet`, `LyricVideo`, `LyricExport`, `LyricsOptions` | the design's `LyricsPanel` has its own share path (`LyricsActions.share`); the official lyric-video and export surfaces are not reached |
-| `ChaptersPanel`, `NowPlayingTopBar`, `PhoneLyrics`, `SungText`, `LyricCard` | not drawn: the design's player has its own header and lyrics |
-| `FastScroller`, `TrackSelection`, `PastEdges`, `StickyTitle`, `UploadButton` | not drawn by the design's pages |
-| `AppModel+Folders/History/LocalLibrary/LyricActivity/Scrobbling/Uploads/Widget`, `AppNavigation`, `Intents`, `Widget` | untouched: these are the host's, and the design reads them only through the contracts |
+| `PageModel` | `yourReleases` replaces `releaseArtists`; `foundNone` and `radarRead` in `PageContent` |
+| `Library` | `Replay*`, folders, `YourFilesScreen`, imports, `ReleaseRadarScreen` |
+| lyrics | `LyricShare`, `LyricVideo`, `LyricExport`, `LyricsOptions` |
+| player | `ChaptersPanel`, `NowPlayingTopBar`, `PhoneLyrics`, `SungText`, `LyricCard` |
+| pages | `FastScroller`, `TrackSelection`, `PastEdges`, `StickyTitle`, `UploadButton` |
+| `AppModel` | `AppModel+Folders/History/LocalLibrary/LyricActivity/Scrobbling/Uploads/Widget`, `Intents`, `Widget` |
 
-Every one of these is a **known gap**, not an oversight: `docs/feature-coverage.json` records each with its state. The
-first build's report names which of them still compile and which the design's files have made unreachable.
-
-## The compatibility points to re-check on every update
-
-| Point | What can change | What the kit does |
-|---|---|---|
-| `NowPlayingScreen()` in RootView | renamed, or presented twice | installer refuses unless exactly one exists |
-| `PageBody`'s `model` | renamed, or built elsewhere | the registry line fails to compile; the page actions go with it |
-| `PBXFileSystemSynchronizedRootGroup` over `App/` | replaced by an explicit file list | installer refuses |
-| `PlayerController`'s surface | a property or method renamed | the overlay fails to compile, which is the intended signal |
-| `Queue<Track>.Entry`, `Lyrics`, `Settings`, `PageHeader` | a field renamed, or a capability added | a rename fails to compile; **an addition compiles and is invisible**, which is why `docs/feature-coverage.json` is reviewed by hand |
+Every one of them stays compiled and reachable, because none of them is replaced. What the design's own
+screens do about them is a separate question, and `docs/feature-coverage.json` records it per capability —
+never as one word "integrated".

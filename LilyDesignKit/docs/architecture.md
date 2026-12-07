@@ -1,89 +1,100 @@
 # Architecture
 
+This describes the kit as it is built and verified, not as it is hoped to become. Where a claim is not
+backed by a build, it says so.
+
 ## The shape
 
 ```
-LilyDesignContracts   pure values: snapshots, actions, colour maths. No SwiftUI, no host types.
-        ^
+Overlay/              the design's own bytes, straight out of the checkpoint, never edited
         |
-LilyDesign            DesignModel, the package's own colours, layout support. SwiftUI and the contracts only.
-        ^
+        | scripts/adapt-lily-design.sh   (mechanical: a name, and only a name)
+        v
+Adapted/              the same files, every design type prefixed Design…
         |
-LilyHostAdapter       compiled inside the app target, not in the package. Reads AppModel, projects it.
-        ^
-        |
-Lily (the host)       one PlayerController, one Queue, one library, one navigation stack.
+        | scripts/install-lily-design.sh (add-only, one transaction)
+        v
+Lily (the host)       App/Sources/LilyDesign/**   the design's views, added
+                      App/Sources/Shell/**        two files, a few counted anchors
 ```
 
-`LilyDesignContracts` and `LilyDesign` resolve and build with no reference to Lily, YTMKit or the network. That is what
-makes the package portable: a second host, or a test target, can construct a `DesignModel` with fakes and draw every
-surface. The adapter is the only place the two worlds meet, and it is source, compiled with the host, never injected.
+Nothing official is replaced. The host keeps every file it has, under its own name, with its own code, so
+every official capability that existed before the install still compiles and still runs.
 
-## Why the design is an overlay, not only a package
+## Why the design's types carry a prefix
 
-The design's views read `AppModel` from the SwiftUI environment and call its methods directly. That is how they were
-written, and rewriting them into pure contract consumers would be exactly the "regenerate our UI" that the brief
-forbids: it would touch every view, and every touch is a chance to change a delay, a spring or a colour.
+The design was written as the whole app: its files sit at the same paths as the official ones and declare
+the same names — `Theme`, `NowPlayingScreen`, `PageScreen`, `PlayerBar`, `LibraryScreen`, `MiniPlayer`,
+`Metrics`, `Icons`, `TrackRow`… Compiled beside the official sources — which is what installing into a
+current Lily means — those names collide, and 0.2.0 resolved the collision by replacing 46 official files
+with the design's older copies of them. That is how official code left the build while the report said
+nothing was lost.
 
-So the package holds what genuinely separates — the contracts, the model, the theme, the layout numbers — and the
-views are copied byte for byte into `Overlay/`, which the host compiles as part of its own target. They keep calling
-`app.player`, `app.openAlbum(of:)` and the rest, so they keep using the host's one player, queue and library, with no
-adapter in the hot path and no second source of truth.
+So every type the design declares at the top level of a file is given the design's own prefix:
 
-### The one name that had to change
+| The design declares | It becomes | The official name |
+|---|---|---|
+| `struct Theme` | `struct DesignTheme` | `Theme`, untouched |
+| `struct NowPlayingScreen` | `struct DesignNowPlayingScreen` | `NowPlayingScreen`, untouched |
+| `struct PageScreen` | `struct DesignPageScreen` | `PageScreen`, untouched |
+| `struct MiniPlayer` | `struct DesignMiniPlayer` | `MiniPlayer`, untouched |
+| `\.theme` | `\.designTheme` | `\.theme`, untouched |
 
-The design's views read a `Theme` with `home` and `init(album:)`. The official `Theme` has neither, and has
-`accentGradient`, `greetingGradient`, `accentBlend` and `titleShade`, which official Home, Search and Settings use. Two
-types cannot share one name in one module, and replacing the official file would take those members away from screens
-this kit was not asked to redesign.
+`scripts/lib/adapt_overlay.py` makes that change on Swift tokens, not on text: a word inside a comment or
+a string is left alone, and a name after a dot (a member, not a type) is left alone. It writes
+`docs/adaptation-report.json`, which names every file it changed, every type it renamed and every symbol
+it removed, so the difference between `Overlay/` and `Adapted/` is auditable line by line.
 
-So the design's colours are called `DesignTheme`, in the same directory, beside the official `Theme`, which is left
-exactly as upstream has it. `scripts/adapt-lily-design.sh` makes that rename — `Theme` to `DesignTheme`, and the
-environment key `\.theme` to `\.designTheme` — mechanically, on the copy, and removes the two extensions our copy of
-the theme file repeats. No view, no animation, no number is touched, and the checkpoint stays provably the app's own
-bytes.
+It also removes, from the design's copy of the theme file, the two extensions the official `Theme.swift`
+already declares in the same module (`RGB.white`/`.black`/`.mixed`/`.darker`, `Color.init(rgb:)`). It names
+the members it removes instead of cutting the file's tail, and it refuses to remove a block that declares
+anything beyond them.
 
-`LilyDesignNowPlaying` sets `\.designTheme` for the player. The official `\.theme` is untouched everywhere else.
+## Where the design is composed into the host
+
+`Integration/composition.json` is the list, and it is the whole of it: eight anchors in two official files.
+Each names the text it expects and how many times, so a host that moved stops the install rather than
+editing the wrong place. `docs/integration-points.md` prints them.
+
+The host's own screens stay: Search, Settings, Replay, Your files, Release Radar, folders, local playlists
+and the rest are official, reached from the host's own navigation, and unchanged. The design's screens take
+the tabs and the routes the anchors name.
 
 ## What owns what
 
+The design's views read `AppModel` directly — `app.player`, `app.openAlbum(of:)`, `app.pageCache` — exactly
+as they were written. There is no second player, queue, lyrics provider, cache or navigation stack in the
+kit, and no projection that renames `AppModel` into something else.
+
 | State | Owner | The design reads it |
 |---|---|---|
-| playing song, position, rate, buffer, mixing | `PlayerController` | `PlaybackSnapshot` and `PlaybackClock` |
-| queue entries, shuffle, repeat, autoplay | `PlayerController.queue`, `Settings` | `QueueSnapshot` |
-| lyrics and their loading | `PlayerController.lyrics` | `LyricsSnapshot` |
-| artwork colours, moving cover | `AppModel.artwork`, `PlayerController.motionClip` | `ArtworkSnapshot`, `MotionArtworkSnapshot` |
-| pages and their cache | `AppModel.pageCache`, `PageModel` | `CatalogSnapshot` |
-| library, pins, account | `AppModel`, `Settings` | `LibrarySnapshot` |
-| navigation, sheets | `AppModel.sheet`, `TabNavigation` | `NavigationActions` |
+| playing song, position, rate, buffer, mixing | `PlayerController` | `app.player` |
+| queue entries, shuffle, repeat, autoplay | `PlayerController.queue`, `Settings` | `app.player.queue` |
+| lyrics and their loading | `PlayerController.lyrics` | `app.player.lyrics` |
+| artwork colours, moving cover | `AppModel.artwork`, `PlayerController.motionClip` | `app.artwork` |
+| pages and their cache | `AppModel.pageCache`, `PageModel` | `app.pageCache` |
+| library, pins, account | `AppModel`, `Settings` | `app.isSignedIn`, `app.pinned` |
+| navigation, sheets | `AppModel.sheet`, `TabNavigation` | `app.open(_:)`, `app.sheet` |
 | scroll offset, sheet state, which panel is open | the design's own views | — |
 
-The last row matters: the design keeps its own scroll, its own selected mode and its own sheet, because that is what the
-app's views already do, and hoisting them into a shared model would change behaviour for nothing.
+## Deliberate limits, stated plainly
 
-## The clock
-
-The position is never published as an observable value. The views that draw it read `PlaybackClock.time` on the
-display's tick, exactly as `PlayerControls` reads `player.currentTime` inside a `Playhead` today. A pause, a seek, a
-change of speed or a change of song is the host's answer on the next frame, because there is no second clock to fall out
-of step. `DesignModel.seekCount` exists only so a view that reads the position while playing still notices a seek made
-while paused, which is the app's own `lastSeek` trick.
-
-## Deliberate limits
-
-- **No XCFramework.** The views compile with the host and read its internals; a binary could only hide that, not fix it.
-  Library evolution would freeze contracts the host itself keeps changing, and a device/simulator slice pair of a
-  SwiftUI tree buys nothing.
-- **No second engine.** No streaming, no cache, no database, no audio session, no Automix planner. Every one of those
-  belongs to the host, and duplicating any of them is how a design kit turns into a fork.
-- **No runtime patching.** No swizzling, no hooks on private symbols, no IPA patching. The integration is source, and it
-  is verified by compiling and running, not by trusting a binary.
-- **The mini player is out of scope** beyond what Now Playing needs. `MiniPlayer.swift` is copied because `TabRoot`
-  presents it and it shares `PlayerPresentation`'s geometry, but it is not redesigned here.
+- **The design's views are not a standalone library.** They read `AppModel`, which is the app's own class,
+  so they compile inside the app target. A Swift package that compiled without Lily would prove nothing about
+  these views, and rewriting them into contract consumers would touch every view — which is the
+  regeneration the brief forbids.
+- **The Swift package is not linked into the app in 0.3.0.** `Sources/LilyDesignContracts` and
+  `Sources/LilyDesign` build and pass their own tests, and they hold the presentation contracts, the colour
+  maths and a host-free `DesignModel`. Nothing in the app reads them yet, so this kit does not claim they
+  are the app's runtime. Linking them, or porting a screen to them, is the next step and it needs its own
+  build.
+- **No XCFramework, no binary, no swizzling, no IPA patching.** The integration is source.
+- **No second engine.** No streaming, no cache, no database, no audio session, no Automix planner.
+- **Nothing is deleted from the host.** The kit only adds files and edits the anchors above.
 
 ## Updating
 
-The kit versions independently of Lily. `docs/compatibility.json` records the design commit and the official commits
-the kit was tested against; `docs/update-guide.md` is the procedure. A new official version is a new
-`integration/<version>-<sha>` branch, the same kit pinned, and the compatibility patches re-checked — never a re-extract
-of the design.
+The kit versions independently of Lily. `docs/compatibility.json` records the design commit, the official
+commit, the toolchain and what was actually run against them; `docs/update-guide.md` is the procedure. A
+new official version means: clone it, adapt the same `Overlay/` again, install, and read the compiler — the
+design is never re-extracted and never regenerated.
