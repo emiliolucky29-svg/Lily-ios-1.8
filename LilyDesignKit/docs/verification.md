@@ -3,94 +3,80 @@
 What was run, what it proved, and what is still open. Nothing here is marked passed unless a command produced the
 result.
 
-## What the runner has actually done
+## The first real build, and what it said
 
-The first run on GitHub's `xcode-27` image (macOS 27.0.1, Xcode 27.2, Swift 6.4) reached these steps and reported:
+The first macOS run that reached the compiler built the design into official Lily and failed for exactly one
+reason, forty-six times over:
+
+```
+error: Multiple commands produce '…/Lily.build/Objects-normal/arm64/ArtworkView.stringsdata'
+error: Multiple commands produce '…/Lily.build/Objects-normal/arm64/Theme.stringsdata'
+error: Multiple commands produce '…/Lily.build/Objects-normal/arm64/NowPlayingScreen.stringsdata'
+…
+```
+
+Swift writes one `.stringsdata` per source file, named after the file. The design's files kept the host's names —
+`ArtworkView.swift`, `Theme.swift`, `NowPlayingScreen.swift` — so each pair wrote the same output. Nothing else in
+that build was reported: no missing type, no wrong signature, no unresolved member.
+
+Fixed by giving the installed file the same prefix its types already get: the design's `NowPlayingScreen.swift`
+installs as `App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift`, beside the host's own
+`NowPlayingScreen.swift`. The content is unchanged; only the file name moves.
+
+## The Linux checks, on the real official checkout
+
+Run on `ubuntu-latest` against `Visxoz/Lily-ios` at `36221093f07f0f1d97b1bba52baf3bfa2191c268`:
 
 | Step | Result |
 |---|---|
 | extract the design from `0d9bbf8` | **passed**: 91 files copied with `git show` |
-| verify those copies against the commit | **passed**: a second pass compared every file |
-| package the kit | **passed**: `LilyDesignKit-source.zip` built and its extraction manifest written |
-| adapt the names | **passed** |
-| install into the official checkout | **copied**: 46 official files replaced, 45 added |
-
-The install's own verifier then failed on a bug in the verifier, not in the install: it listed the overlay from the
-kit's root and compared those paths against the host's, so every file it had just installed looked like a change it
-should not have made. Fixed. Nothing beyond that has run yet.
-
-## What this environment could run
-
-Nothing that compiles Swift. This chat has file tools and git but no shell, no Xcode and no Swift toolchain, so
-`swift build`, `swift test` and `xcodebuild` were **not** run here. That is why the work is done by
-`.github/workflows/build-lily-design.yml` instead, which runs every one of those steps on a runner.
-
-| Check | How | Result |
-|---|---|---|
-| the design's source is recoverable | a commit of the whole working tree | **passed**: `0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0` |
-| the design's source is the app's, unedited | the checkpoint contains every file as found | **passed**: no file was edited before committing |
-| the copied files are byte-identical | `move_file` with `copy`, a byte copy | **passed** for all 91 files under `Overlay/` |
-| the copies match the commit, independently | `extract-lily-design.sh --check`, `git show` per file | **run by the workflow**, not here |
-| the package's tests | `swift test` in the kit | **run by the workflow**, not here |
-| the views compile against a host | `xcodebuild` on the official checkout | **run by the workflow**, not here |
-| the installer is idempotent | install twice, then `git status` | **run by the workflow**; the report makes a second run change nothing |
-| the app runs and looks right | the simulator, then an iPhone | **not run**: needs a device |
+| verify those copies against the commit | **passed**: a second pass compared every file with its blob |
+| adapt the design's names | **passed**: 90 files adapted, 198 types prefixed, `Pages/PageModel.swift` left to the host |
+| the installer's own tests | **passed**: every case, including the ones that must fail |
+| audit what the design asks of the host | **2 names** the host does not mention: `app.diagnostics`, `app.nowPlayingPicker` — both now covered by `Integration/profiles.json` |
+| plan the install, dry run | **passed**: the host's files hashed before and after are identical |
+| install, verify, install again | **passed**: 91 files added under `App/Sources/LilyDesign`, 2 official files edited through 8 counted anchors, **0 replaced**, and the second install changed nothing |
+| the verifier | **passed**: every added file, every anchor, the official `Theme.swift` byte for byte, nothing deleted |
+| follow every file to where it ends up | **passed**: 91 extracted, 90 adapted, **90 installed**, 1 not installed (`Pages/PageModel.swift`), 1 added by the adapter |
+| pack the kit | **passed**: 543,148 bytes, SHA-256 `c53a1444a7a077d10d7ccc740b6f5b8094388ac66781712071ccc8ff8a7f651a` |
+| publish the kit | **not verified**: catbox and litterbox refused the runner's address, and tmpfiles served a file whose bytes differed. The kit is the run's artifact; no link is given that has not been fetched back and compared |
 
 ## What is verified by construction
 
-- **Provenance.** Each file is read out of the commit with `git show`; its blob hash, mode, size and SHA-256 go into
-  `docs/extraction-manifest.json`. A file that differs fails the run, so the script cannot copy a stale copy silently.
-- **The overlay cannot drift from the kit.** `verify-lily-design.sh` compares each installed file byte for byte against
-  the kit, and the workflow runs `extract-lily-design.sh --check` as a second, independent pass.
-- **Nothing official disappears unrecorded.** The installer sorts every file into *replaces* or *adds*, writes each
-  replaced file's official SHA-256 to `.lilydesign/install-report.json`, and never removes a directory. The verifier
-  fails if anything outside the overlay, the adapter and the two one-line composition points changed.
-- **The composition points are single.** The installer requires exactly one `NowPlayingScreen()` in `RootView.swift`,
-  and the verifier fails if both it and `LilyDesignNowPlaying()` are presented.
-- **No secret is carried.** The overlay is the app's UI source; the kit adds no key, cookie, certificate or user data.
+- **Provenance.** Each file is read out of the checkpoint with `git show`; its blob, mode, size and SHA-256 go into
+  `docs/extraction-manifest.json`, and a file that differs fails the run.
+- **`Overlay/` cannot drift.** No script writes it. `adapt-lily-design.sh --check` recomputes `Adapted/` into a
+  temporary directory and diffs it; `extract-lily-design.sh --check` compares every file with its blob.
+- **Nothing official is replaced.** The installer refuses a path the host already has, and the verifier fails if any
+  path outside the plan changed, read from `git status --porcelain=v1 -z`.
+- **Members the design adds to the host's types are settled one by one** against the host as it is: a member the host
+  declares is dropped, a member it does not is kept. A member the host has lost stops the install with its name.
+- **The composition points are counted.** Eight anchors in two files, each with the text it expects and how often.
+- **The design's files are the design's.** `docs/adaptation-report.json` names every file the adaptation changed,
+  every type it renamed and every symbol it removed.
 
 ## The tests that exist
 
-`Tests/LilyDesignContractTests` — pure values, runs anywhere Swift runs:
+`LilyDesignKit/tests/installer/run.sh` — 44 checks on throwaway git fixtures, no Xcode needed. Every negative case
+must fail *and* leave the fixture exactly as it was: a dry run that writes nothing; a plan refused inside the host;
+the install; a second install that changes nothing; the verifier green; the verifier catching a hand-edited design
+file; the installer refusing to overwrite one; a dirty checkout; a moved anchor; a path already taken; a project
+without the synchronized group; an uninstall that leaves the host clean; a tampered overlay.
 
-- the line a lyric timestamp lands in, including two lines at the same second, an instrumental gap, and a time before
-  the first line;
-- word lookup within a line, including a line with no word timings and an index outside the document;
-- unsynced lyrics having no line at any time;
-- the queue's split into the manual list and AutoPlay's, with the same song three times, the two entries told apart by
-  their own identity, an empty queue and the last song leaving nothing waiting;
-- white text staying above 4.5:1 against every accent the palette returns, and a grey accent having no vivid take.
-
-`Tests/LilyDesignTests` — the design's own numbers and the coverage record:
-
-- the player's clock format, past an hour and for a negative position; singular and plural counts;
-- the coverage record naming all eight surfaces, each with an entry point, a state, and at least one action with its own
-  entry and state.
-
-These are written and **not yet run**. They are the first thing the workflow executes.
+`Tests/LilyDesignContractTests` and `Tests/LilyDesignTests` — the kit's own Swift tests: lyric timestamps, word
+lookup, the queue's split, contrast against every accent, the player's clock format. They run with the macOS job.
 
 ## Open, and why
 
-1. **No official commit has been built against.** The kit has never been compiled. The first workflow run is the first
-   real answer, and its compatibility report is what `docs/compatibility.json` should then record.
-2. **The adapter has not been compiled.** Every action now names a real host method — `toggleInLibrary`, `setPrivacy`,
-   `renamePlaylist`, `moveInPlaylist`, `removeFromPlaylist`, `downloads.download(_:from:)` — read from the app's own
-   source, but "read correctly" is not "compiled". The `PageModel` dependency is resolved by
-   `LilyDesignPageRegistry`, which `PageBody` fills in one line.
-3. **Official `main` is far ahead of our base.** The design's `LibraryScreen`, `NowPlayingScreen`, `LyricsPanel` and
-   `PageScreen` replace official files that have since grown capabilities we do not draw: Replay, folders, imports,
-   lyric video and export, chapters. Each is listed as `hostOnly` in `docs/feature-coverage.json`. Some will compile and
-   simply be unreachable from the design's screens; some will fail to compile because a type they used is gone. The
-   first run's log says which.
-4. **The `Theme` decision.** Because the design's `Theme` replaces the official one, official Home, Search and Settings
-   draw with our theme and components. It is a superset, so it should compile, but it is a change to surfaces this kit
-   was not asked to redesign. Narrow `manifest/files.tsv` if you would rather not have it.
-5. **No visual comparison.** No baseline was captured and no screenshot compared, because the custom app could not be
-   run here. I did not generate any.
-
-## Running it
-
-Push the repository, then Actions ▸ **Build Custom Lily** ▸ Run workflow, with the upstream ref and the design ref. The
-run's summary carries the toolchain, the extraction count, the install's replaced/added split, both test results and
-the build; the artifacts carry `LilyDesignKit-source.zip` with its `.sha256`, `compatibility-report.json` and every
-log.
+1. **No successful build yet.** The stringsdata fix is in, and the macOS job for it is queued. Until it runs, the
+   design's views are not known to compile against `36221093f07f`.
+2. **No simulator run, no capture, no frame timing.** The animations — the lyrics cascade, the springs, the marquee —
+   are the design's code, but nothing has shown them on screen. A screenshot would not prove a spring; a frame
+   sequence or a recording would.
+3. **No verified download link yet.** The hosts tried did not serve the file back byte for byte from this runner. The
+   kit exists as the run's artifact, with its SHA-256.
+4. **The nine `hostOnly` capabilities are gaps, not integrations.** Replay, Release Radar, folders, imports, Your
+   files, lyric share, lyric card, lyric video and chapters keep their official code and their official screens, and
+   are reached from the host's own navigation; the design's own screens do not offer an entry to them yet.
+5. **The Swift package is not linked into the app.** `Sources/LilyDesignContracts` and `Sources/LilyDesign` build and
+   pass their tests on their own. Nothing in the app reads them, and this kit does not claim otherwise.

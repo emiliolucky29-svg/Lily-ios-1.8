@@ -1,122 +1,108 @@
 # Updating Lily, keeping the design
 
-The design is the kit; the official app is the code. An update moves the second and pins the first. This is the whole
-procedure, and the reasoning behind each step.
+The design is the kit. An official update moves the app and leaves the design alone. This is the whole procedure,
+and what each step is for.
 
-## The branches
+You do not run any of it. You ask for an update and the agent runs `scripts/build-custom-lily.sh`, which does every
+step below in one go and stops at the first thing that is wrong.
 
-- `upstream/main` — the official app, fetched, never merged into and never edited. The comparison tree.
-- `main` — your stable custom app.
-- `integration/<version>-<sha>` — one branch per update. Nothing is pushed to `main` from it until the checks pass.
+## What is pinned, and why
 
-The kit itself is a folder, or its own repository pinned to a tag. Either way its commit is recorded in
-`docs/compatibility.json` next to the official commit it was tested against.
+| What | Where | Why it is a commit and not a branch |
+|---|---|---|
+| the design | `Overlay/`, from `0d9bbf8` | the checkpoint's bytes; never re-extracted to build, only to make a new kit |
+| the official app | `UPSTREAM_REF` in both workflows | a moving `main` turns each fix into a different problem |
+| the kit | `docs/extraction-manifest.json` and `docs/adaptation-report.json`, hashed | an install knows exactly which kit made it |
 
-## 1. Choose the version, and pin it
+## 1. Choose the official commit
 
 ```sh
-git fetch upstream
-git log --oneline upstream/main -5
-git rev-parse upstream/main          # the exact commit, not the branch
+git ls-remote https://github.com/Visxoz/Lily-ios.git refs/heads/main
 ```
 
-Stable, nightly or main: whichever you choose, the commit is what gets recorded. Do not mix files from two versions.
+Whatever comes back, the full SHA is what goes into `UPSTREAM_REF`. A tag or a branch name is resolved to its commit
+before anything else happens, and the commit is recorded in the run's `compatibility.json`.
 
-## 2. See what moved in what the design reads
+## 2. One command
 
 ```sh
-LilyDesignKit/scripts/sync-lily-upstream.sh --host ../Lily-official --from <last tested> --to <new>
+LilyDesignKit/scripts/build-custom-lily.sh --upstream-ref <sha>
 ```
 
-It prints `CHANGED` or `GONE` for each host file the design depends on. `GONE` is the one that matters: a rename breaks
-a composition point, and the compiler will say so only after the install.
+In order, and stopping at the first failure:
 
-## 3. An isolated branch
+1. clone the official repository at that commit, into a directory of its own
+2. check the host has what the install needs: a `PBXFileSystemSynchronizedRootGroup` over `App/`, and the anchors
+3. extract the design from `0d9bbf8` and verify every file against its blob
+4. adapt the design's names into `Adapted/`, and verify that tree against `Overlay/`
+5. plan the install, and prove the dry run changed nothing in the host
+6. install, verify, install again, and prove the second install changed nothing
+7. the kit's own tests, and the installer's checks on throwaway fixtures
+8. the official tests, the lint its CI runs, a simulator build, an unsigned IPA
+9. write `build-info.json`, with the toolchain, the SDK, the IPA's SHA-256 and the checks that passed
+
+`--no-build` stops after step 7, which is what runs anywhere without Xcode.
+
+## 3. When it stops
+
+Each failure names what moved, and the fix is in the kit, never in the host:
+
+| What it says | What happened | What to do |
+|---|---|---|
+| `… has N of 'X', and the kit expects M` | an official file moved the text a composition point anchors on | read the new file, update the anchor in `Integration/composition.json`, and say why |
+| `the host does not declare X` | the host renamed or removed a member the design calls | add an edit to `Integration/profiles.json` with the text it replaces and the reason, or declare it in the adapter |
+| `the host already has App/Sources/LilyDesign/…` | a design file name is taken | the design's file names are prefixed; if a host file now uses the same prefixed name, the kit needs a new name, not a replacement |
+| `every member it declares belongs to a type the host owns` | a design file adds nothing of its own | it is not installed, and the report says so |
+| `the official tests failed` | the host itself is broken at that commit | choose another commit |
+
+The kit never deletes an official file, never writes over one, and never edits `Overlay/`. A fix that is not in the
+kit's own files or its profiles is a fix the next update will lose.
+
+## 4. A second official version
+
+Once one commit builds, the same ZIP is tried on another, with real differences between them. Nothing of the design
+is re-extracted: only `Integration/profiles.json` and `Integration/composition.json` may differ, and both travel in
+the ZIP.
 
 ```sh
-git checkout -b integration/1.0.8-<sha> upstream/main
+LilyDesignKit/scripts/build-custom-lily.sh --upstream-ref <the other sha>
 ```
 
-`main` stays as it is until the update is approved. If anything goes wrong, the branch is deleted and nothing was lost.
+What has to be recorded, per commit, in `docs/compatibility.json`: extract, adapt, install, verify, second install,
+the official tests, lint, build, IPA — each one passed, failed or not run, with the toolchain. A version is
+`supported` because a build passed on it, never because it shares a name with one that did.
 
-Or skip the branch entirely and use the workflow, which does the same in a fresh clone:
+## 5. What the kit carries, so none of this needs the old app
 
-> Actions ▸ **Build Custom Lily** ▸ Run workflow, **upstream ref** = the commit or tag, **design ref** = `0d9bbf8`.
+- `Overlay/` — the design's 91 files, byte for byte, with `docs/extraction-manifest.json` naming blob, length, mode
+  and SHA-256 for each.
+- `Adapted/` — the same files after the mechanical rename, with `docs/adaptation-report.json` naming every change.
+- `Integration/` — the adapter, the composition points, the exclusions, the version profiles.
+- `scripts/` — extract, adapt, install, verify, inventory, package, publish, build.
+- `tests/installer/` — the checks that must fail when they should.
+- `docs/` — this file and the reports.
 
-## 4. Install the same kit
+The old app is needed only to make a *new* kit from a *new* checkpoint. Building from a kit that already exists needs
+nothing but the official repository.
+
+## The commands, if you ever want them
 
 ```sh
-LilyDesignKit/scripts/extract-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8 --check
-LilyDesignKit/scripts/inventory-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
+# the whole thing, for an official commit
+LilyDesignKit/scripts/build-custom-lily.sh --upstream-ref <sha>
+
+# the parts
+LilyDesignKit/scripts/extract-lily-design.sh --repo .. --ref 0d9bbf8
+LilyDesignKit/scripts/extract-lily-design.sh --repo .. --ref 0d9bbf8 --check
+LilyDesignKit/scripts/adapt-lily-design.sh
+LilyDesignKit/scripts/adapt-lily-design.sh --check
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --dry-run
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official
+LilyDesignKit/scripts/verify-lily-design.sh --host ../Lily-official
+LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --uninstall
+LilyDesignKit/scripts/inventory-files.sh --host ../Lily-official
+LilyDesignKit/scripts/package-lily-design.sh
+LilyDesignKit/scripts/publish-file.sh --file dist/LilyDesignKit-source.zip --label KIT
+LilyDesignKit/tests/installer/run.sh
+python3 LilyDesignKit/scripts/lib/host_api_audit.py LilyDesignKit/Adapted/App/Sources ../Lily-official /tmp/audit.json
 ```
-
-The `--check` proves the kit still holds the design's own bytes. The inventory prints what the install will replace
-and what it will add. The installer refuses a dirty checkout, a missing anchor, or a project that no longer compiles
-`App/` as a synchronized group, and it never removes a directory: it sorts each file into *replaces an official file*
-or *is new*, and records the official hash of everything it displaces.
-
-## 5. Build, and fix the adapter rather than the views
-
-```sh
-xcodebuild -list -project Lily.xcodeproj
-xcodebuild -project Lily.xcodeproj -scheme Lily -configuration Debug \
-  -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build
-```
-
-A compile error is information: it names the host type that moved. Fix it in `Integration/LilyHostAdapter`, or by the
-smallest edit to the design's view that the change genuinely requires — and record that edit in
-`docs/integration-points.md` with its reason. What is not allowed is a rewrite of a view to make an error go away.
-
-The one adaptation that is expected, and is a script rather than a hand edit, is `adapt-lily-design.sh`: it renames the
-design's colours to `DesignTheme` and its environment key to `\.designTheme`, so the official `Theme` keeps every member
-upstream gives it. If a new official version adds a member to `Theme` that official screens use, nothing changes here;
-if it adds one the *design* needs, the design's copy is the place to add it.
-
-## 6. The checks that must pass
-
-- `swift test` in `LilyDesignKit`: the contracts and the design's own numbers.
-- The host's own tests, unchanged: `cd Packages/YTMKit && swift test`.
-- `scripts/verify-lily-design.sh --host ../Lily-official`: the overlay is the kit's, the composition point is single,
-  no type is declared twice, and nothing outside the overlay and `RootView` changed.
-- The workflow `.github/workflows/build-lily-design.yml`, which does all of the above on a runner and builds the app.
-
-## 7. The review a compiler cannot do
-
-Read the diff of the official commit for anything that adds a **capability** to one of the eight surfaces: a new menu
-item, a new page section, a new action on a song, a new setting that changes playback or lyrics. Then open
-`docs/feature-coverage.json` and, for each, answer one of:
-
-- it has an entry in the design: done;
-- it is reachable through a surface the design reuses (a menu, a sheet, a route): say which;
-- it is blocked, and the user is told: say where;
-- it is not applicable, and why.
-
-An entry left as `blocked` or `officialSurface` is a decision, not a failure. An entry that does not exist is the
-failure this step exists to catch, because nothing else will.
-
-## 8. Approve, or don't
-
-Only after 6 and 7: update `docs/compatibility.json` with the new official commit and the kit commit, commit the
-integration branch, and merge it into `main` as one commit. If a check failed, `main` is untouched and the branch
-carries the diagnosis.
-
-## Doing it from a phone, with no Mac
-
-The workflow takes the official ref and the kit ref as inputs, resolves both to commits, installs, verifies, builds and
-leaves the kit's ZIP and the unsigned `.ipa` as artifacts. It is `workflow_dispatch` only: it never runs on a push and
-never publishes. See the header of the workflow for what each input means and what the run leaves behind.
-
-## What can be automated, and what cannot
-
-| Automated | By hand |
-|---|---|
-| copying the design's bytes out of its commit | deciding that the design source has changed |
-| installing the overlay and the one-line composition | reconciling a host type the design must now read differently |
-| refusing a missing anchor, a dirty tree, a changed file | noticing a new capability with no entry |
-| the package's tests, the host's tests, the build | comparing the app's look against the design's own |
-| the ZIP, its SHA-256, the IPA | deciding to ship |
-
-The middle row is the point of the whole exercise: the design stays still, and the work of an update is the host's
-changes and the connections to them.

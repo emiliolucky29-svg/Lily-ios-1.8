@@ -81,6 +81,13 @@ jobs:
           bash "$KIT/scripts/adapt-lily-design.sh" --check | tee -a "$RUNNER_TEMP/adapt.log"
           jq '{counts, renames: (.renames | length)}' "$KIT/docs/adaptation-report.json" | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Check the rename touched identifiers and nothing else
+        run: |
+          set -euo pipefail
+          python3 "$KIT/scripts/lib/rename_audit.py" "$KIT" "$RUNNER_TEMP/rename-audit.json" \
+            2>&1 | tee "$RUNNER_TEMP/rename.log"
+          { echo '### The rename'; echo '```'; cat "$RUNNER_TEMP/rename.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
       - name: The installer's own tests
         run: |
           set -euo pipefail
@@ -247,6 +254,7 @@ jobs:
             ${{ runner.temp }}/install-plan.json
             ${{ runner.temp }}/file-inventory.json
             ${{ runner.temp }}/host-api.json
+            ${{ runner.temp }}/rename-audit.json
             ${{ runner.temp }}/*.log
           if-no-files-found: warn
           retention-days: 30

@@ -45,33 +45,40 @@ try() { # <host name> <url printed, or empty>
     case $url in
         https://tmpfiles.org/*) url=${url/tmpfiles.org\//tmpfiles.org\/dl\/} ;;
     esac
-    if curl -sSL --max-time 1800 -o "$served" "$url" 2>/dev/null \
+    # A browser's user agent, as some of these serve an HTML page to a bare curl.
+    if curl -sSL --max-time 1800 -A "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)" \
+         -o "$served" "$url" 2>/dev/null \
        && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
        && [[ $(shasum -a 256 "$served" | cut -d' ' -f1) == "$sha" ]]; then
         echo "DOWNLOAD_${label}_STATUS=verified"
         echo "DOWNLOAD_${label}_HOST=$host"
-    else
-        echo "DOWNLOAD_${label}_STATUS=served-differs"
-        echo "DOWNLOAD_${label}_HOST=$host"
+        echo "DOWNLOAD_${label}_URL=$url"
+        echo "DOWNLOAD_${label}_SHA256=$sha"
+        echo "DOWNLOAD_${label}_BYTES=$size"
+        return 0
     fi
-    echo "DOWNLOAD_${label}_URL=$url"
-    echo "DOWNLOAD_${label}_SHA256=$sha"
-    echo "DOWNLOAD_${label}_BYTES=$size"
-    return 0
+    # Named, so a run says which host offered a file that was not the one uploaded, rather than only that none did.
+    echo "publish-file: $host offered $url, and what came back was not the file" >&2
+    return 1
 }
 
 # catbox keeps a file indefinitely and needs no account.
 for attempt in 1 2; do
     url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
         https://catbox.moe/user/api.php 2>/dev/null || true)
-    [[ $url == https://* ]] && { try catbox "$url" && exit 0; }
+    [[ $url == https://* ]] && try catbox "$url" && exit 0
     sleep 5
 done
 
 # litterbox is catbox's 72-hour shelf.
 url=$(curl -sS --max-time 1200 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
     https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
-[[ $url == https://* ]] && { try litterbox "$url" && exit 0; }
+[[ $url == https://* ]] && try litterbox "$url" && exit 0
+
+# 0x0.st, which answers with the address itself and keeps a file for weeks.
+url=$(curl -sS --max-time 1200 -A "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)" \
+    -F "file=@$file" https://0x0.st 2>/dev/null || true)
+[[ $url == https://* ]] && try 0x0 "$url" && exit 0
 
 # tmpfiles takes the file as `file` and answers JSON with a page address.
 answer=$(curl -sS --max-time 1200 -F "file=@$file" https://tmpfiles.org/api/v1/upload 2>/dev/null || true)
@@ -80,11 +87,7 @@ try:
     print(json.load(sys.stdin)["data"]["url"])
 except Exception:
     pass' 2>/dev/null || true)
-[[ -n $url ]] && { try tmpfiles "$url" && exit 0; }
-
-# 0x0.st, which answers with the address itself and keeps a file for weeks.
-url=$(curl -sS --max-time 1200 -F "file=@$file" https://0x0.st 2>/dev/null || true)
-[[ $url == https://* ]] && { try 0x0 "$url" && exit 0; }
+[[ -n $url ]] && try tmpfiles "$url" && exit 0
 
 echo "DOWNLOAD_${label}_STATUS=upload-failed"
 echo "DOWNLOAD_${label}_SHA256=$sha"

@@ -52,8 +52,11 @@ jobs:
     name: Integrate, build, deliver
     runs-on: xcode-27
     timeout-minutes: 180
+    # Write, so the run records its result and links on one delivery branch; read of Actions, so it can take the ZIP
+    # the Linux job packed for this same commit rather than packing a second one.
     permissions:
       contents: write
+      actions: read
     steps:
       - name: Check out this repository, with the whole history
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

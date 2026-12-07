@@ -1,0 +1,149 @@
+#!/usr/bin/env python3
+"""Checks that the adaptation renamed identifiers and nothing else.
+
+The mechanical rename touches code tokens. This holds it to that: for every design file, the string
+literals, the numeric literals and the comments in `Adapted/` must be exactly the ones in `Overlay/`,
+in the same order. A rename that reached into a literal, a comment, a persistence key or a format
+string would show up here as a difference, and so would an edit made by hand to an adapted file.
+
+It also checks the other direction: every identifier the rename produced is declared somewhere in the
+adapted tree or in the host adapter, so nothing refers to a `Design…` type that does not exist.
+
+Usage: rename_audit.py <kit> <report path>
+"""
+
+import json
+import os
+import re
+import sys
+
+LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
+NUMBER = re.compile(r"(?<![A-Za-z0-9_.])(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?)")
+DESIGN_TYPE = re.compile(r"\bDesign([A-Z][A-Za-z0-9_]*)")
+DECLARED = re.compile(r"\b(?:struct|class|enum|protocol|actor|typealias)\s+(Design[A-Za-z0-9_]*)")
+
+
+def split(src):
+    """The source as (code, literals, comments), each in source order."""
+    code, literals, comments = [], [], []
+    i, n = 0, len(src)
+    while i < n:
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            j = n if j < 0 else j
+            comments.append(src[i:j])
+            i = j
+        elif src.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if src.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif src.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            comments.append(src[i:j])
+            i = j
+        elif src.startswith('"""', i):
+            j = src.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            literals.append(src[i:j])
+            i = j
+        elif src[i] == '"':
+            j = i + 1
+            while j < n:
+                if src[j] == "\\":
+                    j += 2
+                    continue
+                if src[j] in '"\n':
+                    j += 1
+                    break
+                j += 1
+            literals.append(src[i:j])
+            i = j
+        else:
+            code.append(src[i])
+            i += 1
+    return "".join(code), literals, comments
+
+
+def files(root):
+    for base, _dirs, names in os.walk(root):
+        for name in sorted(names):
+            if name.endswith(".swift"):
+                yield os.path.relpath(os.path.join(base, name), root)
+
+
+def main():
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: rename_audit.py <kit> <report path>")
+    kit, report_path = sys.argv[1:3]
+    overlay = os.path.join(kit, "Overlay", "App", "Sources")
+    adapted = os.path.join(kit, "Adapted", "App", "Sources")
+    adapter = os.path.join(kit, "Integration", "LilyHostAdapter", "LilyDesignBridge.swift")
+
+    problems = []
+    checked = 0
+    renamed = set()
+    for relative in sorted(files(adapted)):
+        source = os.path.join(overlay, relative)
+        if not os.path.isfile(source):
+            problems.append("%s is adapted but not in Overlay/" % relative)
+            continue
+        checked += 1
+        before_code, before_literals, before_comments = split(open(source, encoding="utf-8").read())
+        after_code, after_literals, after_comments = split(open(os.path.join(adapted, relative), encoding="utf-8").read())
+
+        if before_literals != after_literals:
+            problems.append("%s: the string literals differ from the design's" % relative)
+        if before_comments != after_comments:
+            problems.append("%s: the comments differ from the design's" % relative)
+        if NUMBER.findall(before_code) != NUMBER.findall(after_code):
+            problems.append("%s: the numeric literals differ from the design's" % relative)
+        renamed.update("Design" + match.group(1) for match in re.finditer(r"\bDesign([A-Z][A-Za-z0-9_]*)", after_code))
+
+    # Every Design… identifier used must be declared: in the adapted tree, or in the adapter, or be a
+    # SwiftUI/Foundation name that merely begins with Design (there are none, but the check stays honest).
+    declared = set()
+    for relative in files(adapted):
+        text = open(os.path.join(adapted, relative), encoding="utf-8").read()
+        declared.update(DECLARED.findall(text))
+        # A nested type, declared inside another: `struct Word` inside `DesignLyricsPrediction`, is referred
+        # to as DesignLyricsPrediction.Word, which the outer name covers.
+    if os.path.isfile(adapter):
+        declared.update(DECLARED.findall(open(adapter, encoding="utf-8").read()))
+    used = set()
+    for relative in files(adapted):
+        used.update(DESIGN_TYPE.findall(open(os.path.join(adapted, relative), encoding="utf-8").read()))
+    used = {"Design" + name for name in used}
+    undeclared = sorted(used - declared)
+    if undeclared:
+        problems.append("these Design… names are used but declared nowhere: %s" % ", ".join(undeclared[:20]))
+
+    document = {
+        "note": "The adaptation's own audit: identifiers may change, literals, numbers and comments may not. "
+        "A difference here is a rename that reached too far, or an edit made to an adapted file by hand.",
+        "filesChecked": checked,
+        "designNamesUsed": len(used),
+        "designNamesDeclared": len(declared),
+        "problems": problems,
+        "counts": {"checked": checked, "problems": len(problems)},
+    }
+    os.makedirs(os.path.dirname(report_path) or ".", exist_ok=True)
+    with open(report_path, "w", encoding="utf-8") as handle:
+        json.dump(document, handle, indent=2)
+        handle.write("\n")
+
+    if problems:
+        print("rename_audit: %d problem(s) in %d file(s)" % (len(problems), checked))
+        for line in problems[:40]:
+            print("  " + line)
+        sys.exit(1)
+    print(
+        "rename_audit: %d file(s) checked; every string literal, number and comment is the design's own; "
+        "%d Design… names used, all declared" % (checked, len(used))
+    )
+
+
+if __name__ == "__main__":
+    main()
