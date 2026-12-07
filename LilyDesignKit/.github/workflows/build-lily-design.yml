@@ -157,6 +157,13 @@ jobs:
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: Lint, as the official CI does
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          # The official repository's own lint, unchanged: it is what its CI runs, so a design that fails it fails here.
+          zsh scripts/lint.sh 2>&1 | tee "$RUNNER_TEMP/lint.log"
+
       - name: The kit's own tests
         id: kit_tests
         run: |
@@ -169,19 +176,19 @@ jobs:
             exit 1
           fi
 
-      - name: The official app's own tests, unchanged
+      - name: The official app's own tests, exactly as its CI runs them
         id: host_tests
         run: |
           set -euo pipefail
           cd "$HOST/Packages/YTMKit"
-          if swift test 2>&1 | tee "$RUNNER_TEMP/host-tests.log"; then
+          if swift test -Xswiftc -warnings-as-errors 2>&1 | tee "$RUNNER_TEMP/host-tests.log"; then
             echo "result=passed" >> "$GITHUB_OUTPUT"
           else
             echo "result=failed" >> "$GITHUB_OUTPUT"
             exit 1
           fi
 
-      - name: Build the app with the design in it
+      - name: Build the app with the design in it, as the official CI does
         id: build
         if: ${{ !inputs.dry_run }}
         run: |
@@ -190,12 +197,37 @@ jobs:
           xcodebuild -list -json -project "$PROJECT" > "$RUNNER_TEMP/project.json"
           jq -e --arg scheme "$SCHEME" '.project.schemes | index($scheme) != null' "$RUNNER_TEMP/project.json" > /dev/null \
             || { echo "::error::$PROJECT has no scheme named $SCHEME."; cat "$RUNNER_TEMP/project.json"; exit 1; }
+          # The official CI's own invocation: one architecture, no index store, no signing, warnings as errors.
           if xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
-               -destination 'platform=iOS Simulator,name=iPhone 17 Pro' build \
-               2>&1 | tee "$RUNNER_TEMP/build.log" | tail -3; then
-            grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" \
-              || { echo "result=failed" >> "$GITHUB_OUTPUT"; echo "::error::the app did not build against the kit."; exit 1; }
+               -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+               ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+               SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+               build -quiet 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -5; then
             echo "result=passed" >> "$GITHUB_OUTPUT"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo "::error::the app did not build against the kit."
+            exit 1
+          fi
+
+      - name: Package an unsigned reference IPA, by the official pipeline
+        id: ipa
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          # The official repository's own build, unchanged, so the IPA is the app as Lily builds it, with the design in
+          # it. Unsigned: a runner has no certificate, and structure is what this proves.
+          if zsh scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/ipa.log" | tail -5; then
+            if [[ -f build/Lily.ipa ]]; then
+              cp build/Lily.ipa "$RUNNER_TEMP/Lily-Custom-unsigned.ipa"
+              ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-unsigned.ipa > Lily-Custom-unsigned.ipa.sha256 )
+              echo "result=passed" >> "$GITHUB_OUTPUT"
+            else
+              echo "result=failed" >> "$GITHUB_OUTPUT"
+              echo "::error::the pipeline left no build/Lily.ipa."
+              exit 1
+            fi
           else
             echo "result=failed" >> "$GITHUB_OUTPUT"
             exit 1
@@ -215,6 +247,7 @@ jobs:
           KIT_TESTS: ${{ steps.kit_tests.outputs.result }}
           HOST_TESTS: ${{ steps.host_tests.outputs.result }}
           BUILD: ${{ steps.build.outputs.result }}
+          IPA: ${{ steps.ipa.outputs.result }}
         run: |
           set -euo pipefail
           # Recorded as observed. A step that did not run says so rather than claiming a pass.
@@ -224,7 +257,8 @@ jobs:
             --design "$DESIGN" --upstream "$UPSTREAM" --kit "$KIT_COMMIT" \
             --tests "kit: ${KIT_TESTS:-not run}, official: ${HOST_TESTS:-not run}" \
             --build "${BUILD:-not run}" \
-            --note "Built on GitHub Actions from the official checkout at ${UPSTREAM:0:12}."
+            --ipa "$([[ ${IPA:-} == passed ]] && echo "Lily-Custom-unsigned.ipa, unsigned, in this run's artifacts" || echo "")" \
+            --note "Built on GitHub Actions from the official checkout at ${UPSTREAM:0:12}, with the official CI's own invocations."
           {
             echo '### Compatibility'
             echo '```json'
@@ -243,12 +277,28 @@ jobs:
             ${{ runner.temp }}/compatibility-report.json
             ${{ runner.temp }}/extract.log
             ${{ runner.temp }}/verify-copy.log
+            ${{ runner.temp }}/adapt.log
             ${{ runner.temp }}/install.log
+            ${{ runner.temp }}/lint.log
             ${{ runner.temp }}/kit-tests.log
             ${{ runner.temp }}/host-tests.log
             ${{ runner.temp }}/build.log
           if-no-files-found: error
           retention-days: 14
+
+      - name: Upload the reference IPA
+        if: ${{ !inputs.dry_run && steps.ipa.outputs.result == 'passed' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lily-Custom-Unsigned
+          path: |
+            ${{ runner.temp }}/Lily-Custom-unsigned.ipa
+            ${{ runner.temp }}/Lily-Custom-unsigned.ipa.sha256
+            ${{ runner.temp }}/compatibility-report.json
+            ${{ runner.temp }}/ipa.log
+          if-no-files-found: error
+          retention-days: 14
+          compression-level: 0
 
       - name: Keep the logs of a failure
         if: failure()
