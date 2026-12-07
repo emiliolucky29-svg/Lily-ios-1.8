@@ -1,0 +1,30 @@
+# What LilyDesignKit takes from the custom Lily, and what it only refers to.
+#
+# One entry a line: class <TAB> path. A path may be a file or a directory, which is expanded from the commit itself,
+# so nothing here has to list a directory's contents by hand and nothing can silently go missing.
+#
+#   ui        copied byte for byte into Overlay/, and compiled by the host target
+#   host      NOT copied: the host's own file, named here because the adapter is written against it
+#
+# The design's contracts live in Sources/LilyDesignContracts and are copied into Overlay/.../Contracts by the same
+# script, so the package and the overlay can never drift.
+
+ui	App/Sources/Theme
+ui	App/Sources/Components
+ui	App/Sources/NowPlaying
+ui	App/Sources/Pages
+ui	App/Sources/Library
+
+# The shell that presents Now Playing and applies the theme. Copied as reference for the composition points; the
+# install script edits the host's own copy of it in one place, and never replaces it.
+host	App/Sources/Shell/RootView.swift
+host	App/Sources/Shell/TabRoot.swift
+host	App/Sources/Shell/ToastView.swift
+host	App/Sources/AppModel.swift
+host	App/Sources/AppModel+Actions.swift
+host	App/Sources/AppModel+Library.swift
+host	App/Sources/AppModel+Pages.swift
+host	App/Sources/AppModel+PlaylistEdits.swift
+host	App/Sources/LilyApp.swift
+host	App/Resources/Assets.xcassets
+host	Config/Lily.xcconfig

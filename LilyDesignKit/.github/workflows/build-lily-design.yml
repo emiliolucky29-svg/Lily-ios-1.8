@@ -1,0 +1,208 @@
+# Builds the official Lily with our design kit in it, checks that the kit is what it says it is, and leaves the result
+# as a download. It publishes nothing and pushes nothing, and it runs only when started by hand.
+#
+# Separate from build.yml and release.yml on purpose: those build and release the app, and running them to test a design
+# would be a release path. This one only proves the kit installs, compiles and packages.
+name: Build Custom Lily
+
+on:
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: The official commit, branch or tag to build. A branch is resolved to its commit and recorded.
+        required: true
+        default: main
+      kit_ref:
+        description: The kit's own commit, when LilyDesignKit is a submodule. Leave empty for the folder as committed.
+        required: false
+        default: ''
+      dry_run:
+        description: Install and verify only; do not build. Useful to see whether the kit still applies.
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-lily-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The host needs Xcode 27.2 (Swift 6.4 tools, iOS 26 APIs), as its own CI records.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODE_VERSION: '27.2'
+  PROJECT: Lily.xcodeproj
+  SCHEME: Lily
+  KIT: LilyDesignKit
+
+jobs:
+  build:
+    name: Kit, then the app
+    runs-on: xcode-27
+    timeout-minutes: 60
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          submodules: recursive
+          fetch-depth: 0
+
+      - name: Resolve the refs to commits, and record them
+        id: refs
+        env:
+          UPSTREAM_REF: ${{ inputs.upstream_ref }}
+          KIT_REF: ${{ inputs.kit_ref }}
+        run: |
+          set -euo pipefail
+          # Through the environment and `git rev-parse`, never interpolated into the command: an input is a name to
+          # resolve, not shell syntax.
+          upstream=$(git rev-parse --verify "$UPSTREAM_REF^{commit}")
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "Upstream ${UPSTREAM_REF} is ${upstream:0:12}: $(git log -1 --format=%s "$upstream")"
+          if [[ -n ${KIT_REF:-} ]]; then
+            kit=$(git -C "$KIT" rev-parse --verify "$KIT_REF^{commit}")
+          else
+            kit=$(git -C "$KIT" rev-parse HEAD 2>/dev/null || echo "working tree")
+          fi
+          echo "kit=$kit" >> "$GITHUB_OUTPUT"
+          echo "Kit is $kit"
+
+      - name: Check the toolchain
+        run: |
+          set -euo pipefail
+          [[ -d $DEVELOPER_DIR ]] || { echo "::error::Xcode $XCODE_VERSION isn't at $DEVELOPER_DIR: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')"; exit 1; }
+          version=$(xcodebuild -version | head -1)
+          [[ $version == "Xcode $XCODE_VERSION" ]] || { echo "::error::xcodebuild is '$version'."; exit 1; }
+          {
+            echo '### Toolchain'
+            echo '```'
+            xcodebuild -version
+            swift --version
+            echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Verify the kit's own hashes
+        run: |
+          set -euo pipefail
+          # The manifest is the kit's claim about itself. A file edited by hand since the extraction fails here, before
+          # anything is installed.
+          jq -e '.designSource.commit and (.files | length > 0)' "$KIT/docs/extraction-manifest.json" > /dev/null \
+            || { echo "::error::docs/extraction-manifest.json names no source commit or no files."; exit 1; }
+          jq -r '.files[] | "\(.sha256)  \(.destination)"' "$KIT/docs/extraction-manifest.json" \
+            | sed "s|  |  $KIT/|" > "$RUNNER_TEMP/manifest.sha256"
+          ( cd "$KIT" && shasum -a 256 -c "$RUNNER_TEMP/manifest.sha256" ) \
+            || { echo "::error::a file in the kit no longer matches its recorded hash."; exit 1; }
+          echo "the kit matches its manifest"
+
+      - name: Install into a clean checkout
+        run: |
+          set -euo pipefail
+          # The checkout this workflow is running in is the host, and it must be clean: the installer refuses a dirty
+          # one, so this step is the whole install.
+          zsh "$KIT/scripts/install-lily-design.sh" --host "$PWD" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          {
+            echo '### Install'
+            echo '```'
+            tail -40 "$RUNNER_TEMP/install.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The kit's own tests
+        run: |
+          set -euo pipefail
+          cd "$KIT"
+          swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
+          {
+            echo '### The kit'
+            echo '```'
+            grep -E 'Test Suite|Executed|error:' "$RUNNER_TEMP/kit-tests.log" | tail -20 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The host's own tests
+        run: |
+          set -euo pipefail
+          cd Packages/YTMKit
+          swift test 2>&1 | tee "$RUNNER_TEMP/host-tests.log"
+          {
+            echo '### The host'
+            echo '```'
+            grep -E 'Test Suite|Executed|error:' "$RUNNER_TEMP/host-tests.log" | tail -20 || true
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Build the app
+        if: ${{ !inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          xcodebuild -list -json -project "$PROJECT" > "$RUNNER_TEMP/project.json"
+          jq -e --arg scheme "$SCHEME" '.project.schemes | index($scheme) != null' "$RUNNER_TEMP/project.json" > /dev/null \
+            || { echo "::error::$PROJECT has no scheme named $SCHEME."; cat "$RUNNER_TEMP/project.json"; exit 1; }
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+            -destination 'platform=iOS Simulator,name=iPhone 17 Pro' \
+            build 2>&1 | tee "$RUNNER_TEMP/build.log" | tail -5
+          # pipefail keeps xcodebuild's own status, so a failed build fails the run.
+          grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log" \
+            || { echo "::error::the app did not build against the kit."; exit 1; }
+
+      - name: Package the kit
+        run: |
+          set -euo pipefail
+          zsh "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+            | tee "$RUNNER_TEMP/package.log"
+          {
+            echo '### The kit, packed'
+            echo '```'
+            cat "$RUNNER_TEMP/package.log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Write build information
+        env:
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          KIT_COMMIT: ${{ steps.refs.outputs.kit }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          set -euo pipefail
+          jq -n \
+            --arg upstream "$UPSTREAM" \
+            --arg kit "$KIT_COMMIT" \
+            --arg workflow "$GITHUB_WORKFLOW" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg xcode "$(xcodebuild -version | head -1)" \
+            --arg sdk "$(xcrun --sdk iphoneos --show-sdk-version)" \
+            --arg date "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+            --argjson dry_run "$DRY_RUN" \
+            --arg sha "$(cut -d' ' -f1 "$RUNNER_TEMP/LilyDesignKit-source.zip.sha256")" \
+            '{upstream_commit: $upstream, kit_commit: $kit, dry_run: $dry_run,
+              kit_zip_sha256: $sha, xcode: $xcode, sdk: $sdk, built: $date,
+              workflow: $workflow, run: $run}' > "$RUNNER_TEMP/build-info.json"
+          cat "$RUNNER_TEMP/build-info.json"
+
+      - name: Upload the kit
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesignKit-source
+          path: |
+            ${{ runner.temp }}/LilyDesignKit-source.zip
+            ${{ runner.temp }}/LilyDesignKit-source.zip.sha256
+            ${{ runner.temp }}/build-info.json
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Keep the logs of a failure
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesign-Build-Logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 14

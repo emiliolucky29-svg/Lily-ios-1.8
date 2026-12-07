@@ -1,0 +1,39 @@
+{
+  "kit": "LilyDesign",
+  "contractsVersion": "1",
+  "kitVersion": "0.1.0",
+  "designSource": {
+    "commit": "0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0",
+    "date": "2026-12-07T21:39:31+01:00",
+    "what": "our custom Lily, with the Now Playing, lyrics, artwork, queue, album, playlist, artist and Library design in it"
+  },
+  "host": {
+    "repository": "https://github.com/Visxoz/Lily-ios",
+    "testedCommits": [],
+    "testedNote": "No official commit has been built against yet. The kit has not been compiled anywhere: this environment has no shell, no Xcode and no Swift toolchain. Record the commit here the first time the workflow runs.",
+    "minimumIOS": "26.0",
+    "xcode": "27.2",
+    "swiftTools": "6.0 for the kit; the host's own package declares 6.4",
+    "duoLayouts": "iOS 27.1, guarded as the host guards them"
+  },
+  "dependencies": {
+    "swift": [],
+    "system": ["SwiftUI", "CoreGraphics", "CoreImage", "Foundation", "Observation"],
+    "note": "No third-party dependency, and none added. The design uses SF Symbols and its own colour maths, so it carries no asset or string catalogue."
+  },
+  "compatibility": {
+    "contracts": "LilyDesignContracts is the only surface the host adapter depends on. An incompatible change bumps contractsVersion and is written down here.",
+    "views": "The overlay is compiled inside the host target, so it is compatible with exactly the host commit it compiles against. There is no binary and no library evolution claim."
+  },
+  "artifacts": {
+    "sourceZip": null,
+    "sourceZipSha256": null,
+    "note": "Neither exists yet: the ZIP is produced by scripts/package-lily-design.sh, which has not been run because there is no shell here. No XCFramework is produced, and none is planned."
+  },
+  "limitations": [
+    "The overlay is incomplete: 60 of roughly 120 files are copied; scripts/extract-lily-design.sh copies the rest from the design commit.",
+    "Nothing has been compiled, tested, run or compared visually.",
+    "The host adapter's page and library actions are marked TODO(host): they need a PageModel per route, which AppModel does not hold.",
+    "One naming decision is open: the design's Theme and the host's Theme are one name in one module. See docs/integration-points.md."
+  ]
+}

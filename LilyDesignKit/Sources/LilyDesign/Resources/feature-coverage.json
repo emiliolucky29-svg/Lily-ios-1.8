@@ -1,0 +1,158 @@
+{
+  "kit": "LilyDesign",
+  "version": "0.1.0",
+  "designSource": {
+    "commit": "0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0",
+    "date": "2026-12-07T21:39:31+01:00",
+    "note": "The custom app's own checkpoint. Every file listed in docs/extraction-manifest.json was read from this commit."
+  },
+  "states": {
+    "integrated": "drawn by the design's own view, and its action calls the host service the official screen calls",
+    "officialSurface": "deliberately not redesigned: the host's own menu, sheet or route is presented",
+    "blocked": "needs a host capability the app does not expose yet, and says so where the user would look",
+    "extractedNotVerified": "the design's code is copied literally, but has not yet been compiled against the host"
+  },
+  "surfaces": [
+    {
+      "surface": "nowPlaying",
+      "entryPoint": "RootView's fullScreenCover, which the installer composes as LilyDesignNowPlaying",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/NowPlaying/NowPlayingScreen.swift", "App/Sources/NowPlaying/PlayerPhonePresentation.swift", "App/Sources/NowPlaying/PlayerBar.swift", "App/Sources/NowPlaying/PlayerPresentation.swift"],
+      "actions": [
+        {"name": "playPause", "entry": "PlayerPlayPause", "state": "integrated"},
+        {"name": "next", "entry": "PlayerTransport's forward button", "state": "integrated"},
+        {"name": "previous", "entry": "PlayerTransport's back button", "state": "integrated"},
+        {"name": "seek", "entry": "PlayerProgress's bar", "state": "integrated"},
+        {"name": "volume", "entry": "PlayerVolume", "state": "integrated"},
+        {"name": "mute", "entry": "PlayerVolume's left speaker", "state": "integrated"},
+        {"name": "favourite", "entry": "FavouriteButton", "state": "integrated"},
+        {"name": "more", "entry": "PlayerMoreButton's menu", "state": "integrated"},
+        {"name": "airPlay", "entry": "PlayerUtilities' AirPlayButton", "state": "officialSurface"},
+        {"name": "openAlbum", "entry": "the title in PlayerMetaRow and LyricsHeaderRow", "state": "integrated"},
+        {"name": "openArtist", "entry": "the artist in PlayerMetaRow and LyricsHeaderRow", "state": "integrated"},
+        {"name": "hideControls", "entry": "PlayerPresentation.autoHideDelay, four seconds", "state": "integrated"},
+        {"name": "revealControls", "entry": "a tap on the words while the deck is away", "state": "integrated"},
+        {"name": "swipeBetweenTracks", "entry": "LargeArtwork's travel gesture", "state": "integrated"},
+        {"name": "close", "entry": "PlayerHandle and the swipe down", "state": "integrated"}
+      ]
+    },
+    {
+      "surface": "lyrics",
+      "entryPoint": "PlayerUtilities' lyrics button, which selects PlayerPresentationMode.lyrics",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/NowPlaying/LyricsPanel.swift", "App/Sources/NowPlaying/LyricsLayout.swift", "App/Sources/NowPlaying/LyricsPrediction.swift", "App/Sources/NowPlaying/LyricsWordState.swift", "App/Sources/NowPlaying/LyricsSweep.swift"],
+      "actions": [
+        {"name": "wordByWordFill", "entry": "LyricsPanel's word-timed renderer", "state": "integrated"},
+        {"name": "lineByLine", "entry": "LyricsPanel's line clock, with no anticipation", "state": "integrated"},
+        {"name": "seekToLine", "entry": "a tap on a phrase", "state": "integrated"},
+        {"name": "manualScroll", "entry": "dragging the viewport, which holds the follow", "state": "integrated"},
+        {"name": "translation", "entry": "PlayerMenu's Lyrics section, and LyricsActions.setTranslation", "state": "integrated"},
+        {"name": "romanisation", "entry": "PlayerMenu's Lyrics section, and LyricsActions.setRomanisation", "state": "integrated"},
+        {"name": "share", "entry": "LyricsActions.share, through the host's copy-and-toast path", "state": "integrated"},
+        {"name": "diagnosticsWave", "entry": "Settings ▸ Playback's lyrics diagnostics, read by LyricsLayout.motionMode", "state": "integrated"},
+        {"name": "reduceMotion", "entry": "the accessibility setting, which the panel honours", "state": "integrated"}
+      ]
+    },
+    {
+      "surface": "artwork",
+      "entryPoint": "LargeArtwork, inside PlayerPresentationMode.artwork",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/NowPlaying/LargeArtwork.swift", "App/Sources/NowPlaying/MotionArtworkView.swift", "App/Sources/NowPlaying/PlayerBackdrop.swift", "App/Sources/Theme/ArtworkColours.swift"],
+      "actions": [
+        {"name": "staticCover", "entry": "ArtworkView over the host's image pipeline", "state": "integrated"},
+        {"name": "movingCover", "entry": "MotionArtworkView, fed by the host's MotionClip", "state": "integrated"},
+        {"name": "adaptiveBackdrop", "entry": "PlayerBackdrop's mesh from the host's palette", "state": "integrated"},
+        {"name": "lyricsAtmosphere", "entry": "PlayerBackdrop's nine atmosphere regions", "state": "integrated"},
+        {"name": "animatedArtPreference", "entry": "Settings ▸ Appearance, read through DesignPreferences.animatedArt", "state": "integrated"},
+        {"name": "missingArtwork", "entry": "the neutral floor the backdrop falls back to", "state": "integrated"}
+      ]
+    },
+    {
+      "surface": "queue",
+      "entryPoint": "PlayerUtilities' queue button, which selects PlayerPresentationMode.queue",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/NowPlaying/Queue/QueuePanel.swift", "App/Sources/NowPlaying/Queue/QueueTrackRows.swift", "App/Sources/NowPlaying/Queue/QueueLayout.swift", "App/Sources/NowPlaying/Queue/AutoPlaySection.swift", "App/Sources/NowPlaying/Queue/AddToQueueSheet.swift"],
+      "actions": [
+        {"name": "playEntry", "entry": "a tap on a row, addressed by the entry's own id", "state": "integrated"},
+        {"name": "reorder", "entry": "the row's drag handle", "state": "integrated"},
+        {"name": "removeBySwipe", "entry": "a swipe towards the leading edge", "state": "integrated"},
+        {"name": "playNext", "entry": "the row's context menu", "state": "integrated"},
+        {"name": "clearQueue", "entry": "the queue's Clear button, which keeps AutoPlay's songs", "state": "integrated"},
+        {"name": "shuffle", "entry": "the first of the four mode capsules", "state": "integrated"},
+        {"name": "repeat", "entry": "the second capsule", "state": "integrated"},
+        {"name": "autoplay", "entry": "the third capsule", "state": "integrated"},
+        {"name": "transition", "entry": "the fourth capsule: off, crossfade or Automix", "state": "integrated"},
+        {"name": "addSongs", "entry": "the Add Songs to Queue row and its sheet", "state": "extractedNotVerified"},
+        {"name": "saveQueueAsPlaylist", "entry": "the panel's Save action, signed in", "state": "integrated"}
+      ]
+    },
+    {
+      "surface": "album",
+      "entryPoint": "AppModel.open(.album(id)), from a card, a row or the player's title",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/Pages/Album/AlbumDetailView.swift", "App/Sources/Pages/Album/AlbumArtworkRenderer.swift", "App/Sources/Pages/Album/AlbumPalette.swift", "App/Sources/Pages/Album/AlbumControls.swift", "App/Sources/Pages/Album/AlbumTrackRow.swift"],
+      "actions": [
+        {"name": "play", "entry": "the header's Play", "state": "integrated"},
+        {"name": "shuffle", "entry": "the header's Shuffle", "state": "integrated"},
+        {"name": "radio", "entry": "the header's menu", "state": "integrated"},
+        {"name": "save", "entry": "the header's save button", "state": "blocked"},
+        {"name": "download", "entry": "the header's download", "state": "blocked"},
+        {"name": "share", "entry": "the header's menu", "state": "blocked"},
+        {"name": "openArtist", "entry": "the artist line under the title", "state": "integrated"},
+        {"name": "playTrack", "entry": "a tap on a row, from the page's own list", "state": "integrated"},
+        {"name": "trackMenu", "entry": "each row's menu", "state": "officialSurface"},
+        {"name": "loadMore", "entry": "the page's paging", "state": "blocked"}
+      ]
+    },
+    {
+      "surface": "playlist",
+      "entryPoint": "AppModel.open(.playlist(id))",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/Pages/Playlist/PlaylistDetailView.swift", "App/Sources/Pages/Playlist/PlaylistCollage.swift", "App/Sources/Pages/Playlist/PlaylistNavigation.swift", "App/Sources/Pages/Playlist/PlaylistMetrics.swift", "App/Sources/Pages/PlaylistEditing.swift"],
+      "actions": [
+        {"name": "play", "entry": "the header's Play", "state": "integrated"},
+        {"name": "shuffle", "entry": "the header's Shuffle", "state": "integrated"},
+        {"name": "coverCollage", "entry": "PlaylistCollage, for a playlist with no cover of its own", "state": "integrated"},
+        {"name": "save", "entry": "the header's save button", "state": "blocked"},
+        {"name": "editRename", "entry": "the playlist's own menu", "state": "blocked"},
+        {"name": "editDelete", "entry": "the playlist's own menu", "state": "blocked"},
+        {"name": "editReorder", "entry": "dragging a row of an own playlist", "state": "blocked"},
+        {"name": "editRemove", "entry": "a row's menu in an own playlist", "state": "blocked"},
+        {"name": "addTracks", "entry": "the playlist picker", "state": "officialSurface"},
+        {"name": "privacy", "entry": "the playlist's own menu", "state": "blocked"}
+      ]
+    },
+    {
+      "surface": "artist",
+      "entryPoint": "AppModel.open(.artist(id))",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/Pages/Artist/ArtistDetailView.swift", "App/Sources/Pages/Artist/ArtistSections.swift", "App/Sources/Pages/Artist/ArtistNavigation.swift", "App/Sources/Pages/Artist/ArtistAppearance.swift"],
+      "actions": [
+        {"name": "play", "entry": "the header's Play", "state": "integrated"},
+        {"name": "shuffle", "entry": "the header's Shuffle", "state": "integrated"},
+        {"name": "radio", "entry": "the header's menu", "state": "integrated"},
+        {"name": "follow", "entry": "the header's subscribe button", "state": "blocked"},
+        {"name": "topSongs", "entry": "the Top Songs section, as many as the host returns", "state": "integrated"},
+        {"name": "albumsAndSingles", "entry": "Albums, Singles & EPs, Live and Compilations shelves", "state": "integrated"},
+        {"name": "videos", "entry": "the Videos shelf, when the host has one", "state": "integrated"},
+        {"name": "about", "entry": "the About section", "state": "integrated"},
+        {"name": "openCard", "entry": "a tap on any shelf card", "state": "integrated"}
+      ]
+    },
+    {
+      "surface": "library",
+      "entryPoint": "RootView's Library tab, which presents LibraryScreen",
+      "state": "extractedNotVerified",
+      "files": ["App/Sources/Library/LibraryScreen.swift", "App/Sources/Library/TrackCollectionScreen.swift", "App/Sources/Library/DownloadsScreen.swift", "App/Sources/Library/HistoryScreen.swift"],
+      "actions": [
+        {"name": "openCategory", "entry": "each of Library's category rows", "state": "integrated"},
+        {"name": "albumsByArtist", "entry": "Library's own ordering toggle", "state": "integrated"},
+        {"name": "pinned", "entry": "the pinned shelf at the top", "state": "blocked"},
+        {"name": "downloads", "entry": "the Downloads category and the player's download state", "state": "integrated"},
+        {"name": "history", "entry": "the History category, signed in", "state": "integrated"},
+        {"name": "signIn", "entry": "Library's sign-in pill, signed out", "state": "integrated"},
+        {"name": "account", "entry": "the account button", "state": "officialSurface"}
+      ]
+    }
+  ]
+}

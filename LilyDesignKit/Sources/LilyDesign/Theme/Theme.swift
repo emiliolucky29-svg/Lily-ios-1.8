@@ -1,0 +1,117 @@
+import LilyDesignContracts
+import SwiftUI
+
+/// Views take their colours from here, never literals.
+///
+/// Copied from the app's own `Theme` with two adaptations, both of them about where a value comes from rather than
+/// what is drawn: the look and accent arrive as a `ThemeInput` the host resolves, and `routeTint`, which names the
+/// host's own route type, is left with the host.
+nonisolated struct Theme: Equatable, Sendable {
+    /// Lily's blue, the accent when nothing else gives one.
+    static let lily = RGB(hex: 0x2f5cff)
+    /// The accent's own gradient, from a lighter blue to a deeper one.
+    static let lilyGradient = LinearGradient(
+        stops: [
+            .init(color: Color(rgb: RGB(hex: 0x6a9bff)), location: 0.2),
+            .init(color: Color(rgb: RGB(hex: 0x2f5cff)), location: 0.8),
+        ],
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
+
+    static let panelRadius: CGFloat = 8
+    /// Every queue row is this tall, so a dragged row's place is arithmetic.
+    static let queueRow: CGFloat = 60
+    static let fast = Animation.easeOut(duration: 0.12)
+    static let normal = Animation.easeOut(duration: 0.22)
+
+    /// Never System, which is resolved to the look it shows.
+    let look: DesignLook
+    private let followsSystem: Bool
+    /// The accent, already made readable in the look.
+    let accent: Color
+
+    let panel: Color
+    /// Home's own background, flat so its artwork leads: white in the light look, a dark grey in the other two.
+    let home: Color
+    let elevated: Color
+    let highlight: Color
+    let menu: Color
+    /// What translucent washes over the surfaces are made of.
+    let ink: Color
+    let hover: Color
+    let divider: Color
+
+    let text: Color
+    let textSecondary: Color
+    let textDim: Color
+    /// Text on a fill of `text`'s colour, such as a primary button.
+    let textInverse: Color
+    /// Text and icons on the accent, artwork and other strong colours: white in every look.
+    let onColour = Color(rgb: .white)
+
+    let shadowSoft = Color(rgb: .black).opacity(0.376)
+    let shadow = Color(rgb: .black).opacity(0.5)
+    let shadowDeep = Color(rgb: .black).opacity(0.565)
+
+    /// Behind a page with no tint of its own, a dark take on the accent; Lily's blue gives #11215c.
+    private let homeTint: RGB
+
+    init(look: DesignLook, accent: RGB, followsSystem: Bool = false) {
+        let light = look == .light
+        let black = look == .black
+        func pick(_ lightHex: UInt32, _ blackHex: UInt32, _ darkHex: UInt32) -> Color {
+            Color(rgb: RGB(hex: light ? lightHex : black ? blackHex : darkHex))
+        }
+        self.look = look
+        self.followsSystem = followsSystem
+        self.accent = Color(rgb: accent)
+        panel = pick(0xffffff, 0x000000, 0x121212)
+        home = pick(0xffffff, 0x1c1c1e, 0x1c1c1e)
+        elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
+        highlight = pick(0xe0e0e0, 0x222222, 0x2a2a2a)
+        menu = pick(0xffffff, 0x1a1a1a, 0x282828)
+        ink = Color(rgb: light ? .black : .white)
+        hover = ink.opacity(0.08)
+        divider = ink.opacity(0.1)
+        text = Color(rgb: RGB(hex: light ? 0x0f0f0f : 0xffffff))
+        textSecondary = Color(rgb: RGB(hex: light ? 0x5c5c5c : 0xb3b3b3))
+        textDim = Color(rgb: RGB(hex: light ? 0x8a8a8a : 0x7a7a7a))
+        textInverse = Color(rgb: light ? .white : .black)
+        homeTint = accent.mixed(with: .black, weight: 0.36)
+    }
+
+    /// `artworkAccent` is the playing artwork's vivid colour, for the accent that follows it; `system` is the phone's
+    /// appearance, for the System look.
+    static func resolved(_ input: ThemeInput, artworkAccent: RGB?, system: ColorScheme) -> Theme {
+        let followsSystem = input.look == .system
+        let look = followsSystem ? (system == .light ? .light : .black) : input.look
+        let accent = input.accent ?? artworkAccent ?? Self.lily
+        return Theme(look: look, accent: ArtworkPalette.readable(accent, look: look), followsSystem: followsSystem)
+    }
+
+    var isLight: Bool { look == .light }
+    /// For presentations that set their own scheme, such as the picker over Now Playing's dark clip.
+    var colorScheme: ColorScheme { isLight ? .light : .dark }
+    /// The window's scheme: nil under System, so the phone's own shows through.
+    var preferredScheme: ColorScheme? { followsSystem ? nil : colorScheme }
+
+    /// A colour picked for behind white text, such as an artwork's, paled in the light look so dark text reads on it.
+    func tint(_ colour: RGB) -> Color {
+        Color(rgb: isLight ? colour.mixed(with: .white, weight: 0.3) : colour)
+    }
+
+    func pageTint(_ colour: RGB?) -> Color {
+        tint(colour ?? homeTint)
+    }
+}
+
+extension EnvironmentValues {
+    @Entry var theme = Theme(look: .black, accent: Theme.lily)
+}
+
+nonisolated extension Color {
+    init(rgb: RGB) {
+        self.init(.sRGB, red: rgb.r, green: rgb.g, blue: rgb.b)
+    }
+}

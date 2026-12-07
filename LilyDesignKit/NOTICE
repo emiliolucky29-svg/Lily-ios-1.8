@@ -1,0 +1,38 @@
+LilyDesign: the design of Lily for iPhone, as a source kit.
+
+Copyright (C) the Lily contributors, as recorded in the project's history at
+https://github.com/Visxoz/Lily-ios
+
+This kit is derived from Lily, which is free software under the GNU General Public License, version 3. The full licence
+text is the project's own LICENSE at the root of this repository, and it applies to everything here that came from Lily,
+including the design's source in Overlay/ and the contracts and views written to fit it.
+
+What was taken, and from where
+------------------------------
+
+Every file under Overlay/ was copied, byte for byte, out of a commit of the custom Lily, using git show, not retyped.
+The commit and each file's blob hash, mode, size and SHA-256 are recorded in docs/extraction-manifest.json. Nothing in
+that directory is a reimplementation.
+
+Sources/LilyDesignContracts and Sources/LilyDesign were written for this kit. Where they carry code from the app —
+ArtworkPalette's readable range and colour maths in Colour.swift, the Theme in Theme/Theme.swift — that code was copied
+and its origin is named in the file's own comment.
+
+Adaptations
+-----------
+
+Each difference between the app's source and this kit is deliberate and recorded in docs/integration-points.md. There is
+no reformatting, no renaming and no simplification of the design's views: what is here is what the app compiles.
+
+Third party
+-----------
+
+The kit adds no third-party code, no font, no asset and no dataset. The app's own third-party notices, including the
+SADIE II database notice for the spatial audio profiles, remain in the app's THIRD_PARTY_NOTICES.md and
+App/Resources/SADIE-NOTICE.txt; none of that audio material is part of this kit.
+
+Distribution
+------------
+
+If you distribute the combined app, the GPL's obligations apply to the whole of it: the corresponding source, this
+licence, and the notices above. Putting the design in a library does not change that.
