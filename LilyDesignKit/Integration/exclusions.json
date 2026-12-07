@@ -1,0 +1,10 @@
+{
+  "note": "Design files that are extracted and verified but not installed. Each one is the design's copy of something the host already owns, and installing it would either redeclare a member the host declares or put a second copy of the host's own state in the build. They stay in Overlay/ and in docs/extraction-manifest.json, so the extraction is still the checkpoint's whole 91 files, byte for byte; the exclusion is a decision about the install, recorded here and in docs/adaptation-report.json, not an edit to the design.",
+  "files": [
+    {
+      "path": "Pages/PageModel.swift",
+      "why": "The host's PageModel owns the page lifecycle: it builds one per screen, seeds it from the page cache, and carries the uploads, podcasts, sorts and release-radar handling added since the design's base. The design's copy declares the same class and also redeclares `Route.listsPlaylists`, `Route.showsPinBadges` and `Route.pagesOnScroll`, which the host's PageModel.swift already declares, so it cannot compile beside it. The design's page views take a `PageModel` and call `appear`, `loadMore`, `retry`, `refresh`, `adoptCached`, `rearrange`, `edit`, `page`, `phase`, `pinned`, `step`, `replacements`, `dragged` and `shelvesToCome` — every one of which the host's model has. So the design's views use the host's model, one per screen, which is what the design's own copy was doing anyway.",
+      "verified": "The member list above was read from the host's App/Sources/Pages/PageModel.swift at the pinned commit, and from the design's own copy, on the day this file was written."
+    }
+  ]
+}

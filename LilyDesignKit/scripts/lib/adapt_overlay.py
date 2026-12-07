@@ -3,33 +3,33 @@
 
 Why it exists
 -------------
-The design was written as a replacement for the whole app, so its types carry the names the
-official files carry (`Theme`, `NowPlayingScreen`, `PlayerBar`, `PageScreen`, `TrackRow`, `Metrics`,
-`Icons`…). Compiled beside the official sources — which is what installing into a current Lily
-means — those names collide, and the 0.2.0 kit resolved the collision by replacing the official
-files, which is how official code quietly left the build.
+The design was written as the whole app, so its files sit at the official paths and declare the
+official names (`Theme`, `NowPlayingScreen`, `PageScreen`, `PlayerBar`, `MiniPlayer`, `Metrics`,
+`Icons`…). Compiled beside the official sources — which is what installing into a current Lily means
+— those names collide, and 0.2.0 resolved the collision by replacing official files with the design's
+older copies of them. That is how official code left the build.
 
-So every type the design declares at the top level of a file is given the design's own prefix:
+So the adaptation does three things, and nothing else:
 
-    struct Theme             ->  struct DesignTheme
-    struct NowPlayingScreen  ->  struct DesignNowPlayingScreen
-    \\.theme                  ->  \\.designTheme
+1. Every type the design declares at a file's top level is given the design's prefix.
 
-and nothing else changes. No layout, no animation, no gesture, no colour, no number, no member.
-A name is a name. The official types keep their names and their files, untouched.
+       struct Theme            ->  struct DesignTheme
+       struct NowPlayingScreen ->  struct DesignNowPlayingScreen
+       \\.theme                 ->  \\.designTheme
 
-Why tokens and not a substitution
----------------------------------
-`Theme` is also a word in comments, in strings and in the names of the design's own properties.
-A search-and-replace would rewrite those too. So the code is separated from literals and comments
-first, and only code is renamed. A name after a dot is a member, not a type, and is left alone.
+2. Every top-level `extension X` where `X` is a type the design does not declare — a framework type
+   (`View`, `Image`, `EnvironmentValues`, `SensoryFeedback`) or a host type (`Route`,
+   `PlaylistPrivacy`) — is removed, and the members it declared are recorded. The host's own file
+   still declares them, and the installer checks that it does before anything is written: a member
+   the host no longer has fails the install with its name, instead of becoming a compiler error later.
 
-What it removes, and why it may
--------------------------------
-The design's copy of the theme file repeats two extensions the official `Theme.swift` already
-declares in the same module (`RGB.white`/`.black`/`.mixed`/`.darker`, and `Color.init(rgb:)`). They
-are removed by naming the members they declare, and the script refuses to remove a block that
-declares anything beyond the members the official file has, rather than cutting a file's tail.
+3. A file that declares nothing of its own once those blocks are gone — `Components/ScaledFont.swift`
+   is one: two `View` methods and a private modifier — is marked as not installed, because the host's
+   copy of it is still in the build and provides exactly those members.
+
+No layout, no animation, no gesture, no colour, no number, no member of the design's own types is
+touched. The work is done on Swift tokens, not on text, so a name inside a comment or a string is left
+alone and a member after a dot is not mistaken for a type.
 """
 
 import json
@@ -37,11 +37,18 @@ import os
 import re
 import sys
 
-# What a top-level declaration looks like: attributes, modifiers, then the keyword and the name.
+KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
 DECLARATION = re.compile(
     r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
     r"(?:(?:public|internal|package|final|nonisolated|indirect|open)[ \t]+)*"
     r"(struct|class|enum|protocol|actor|typealias)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+
+EXTENSION = re.compile(
+    r"^[ \t]*(?:(?:public|internal|package|nonisolated|fileprivate|private)[ \t]+)*"
+    r"extension[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
 )
 
@@ -51,7 +58,6 @@ REPEATED_EXTENSIONS = [
     ("extension Color", "Color", {"init"}),
 ]
 
-# Names a prefix would make meaningless, or that belong to the standard library.
 RESERVED = {
     "String", "Int", "Double", "Float", "Bool", "Array", "Dictionary", "Set", "Optional", "Result",
     "View", "Text", "Image", "Color", "Font", "Button", "Label", "Group", "Section", "List", "Form",
@@ -101,10 +107,8 @@ def split_code(src):
                 if src[j] == "\\":
                     j += 2
                     continue
-                if src[j] == '"':
+                if src[j] in '"\n':
                     j += 1
-                    break
-                if src[j] == "\n":
                     break
                 j += 1
             flush()
@@ -118,7 +122,6 @@ def split_code(src):
 
 
 def code_mask(src):
-    """One flag per character: True where it is code rather than literal or comment."""
     mask = []
     for is_code, text in split_code(src):
         mask.extend([is_code] * len(text))
@@ -126,7 +129,6 @@ def code_mask(src):
 
 
 def top_level_mask(src):
-    """A flag per character: True where it is code and the brace depth there is zero."""
     mask = code_mask(src)
     out = [False] * len(src)
     depth = 0
@@ -144,17 +146,49 @@ def top_level_mask(src):
 
 
 def declared_types(src):
-    """Every type the file declares at its own top level, in source order."""
     top = top_level_mask(src)
-    names = []
-    for match in DECLARATION.finditer(src):
-        if top[match.start(2)]:
-            names.append(match.group(2))
-    return names
+    return [match.group(2) for match in DECLARATION.finditer(src) if top[match.start(2)]]
+
+
+def extensions_of_foreign_types(src, own):
+    """Top-level extension blocks on types the file does not declare, as (start, end, type, members)."""
+    top = top_level_mask(src)
+    mask = code_mask(src)
+    found = []
+    for match in EXTENSION.finditer(src):
+        name = match.group(1)
+        if name in own:
+            continue
+        if not top[match.start(1)]:
+            continue
+        opening = src.find("{", match.end())
+        if opening < 0 or not mask[opening]:
+            continue
+        depth = 0
+        end = None
+        for index in range(opening, len(src)):
+            if not mask[index]:
+                continue
+            if src[index] == "{":
+                depth += 1
+            elif src[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    while end < len(src) and src[end] in " \t":
+                        end += 1
+                    if end < len(src) and src[end] == "\n":
+                        end += 1
+                    break
+        if end is None:
+            continue
+        body = src[match.start():end]
+        members = set(re.findall(r"\b(?:let|var|func|case|subscript)\s+\(?([A-Za-z_][A-Za-z0-9_]*)", body))
+        found.append((match.start(), end, name, sorted(members)))
+    return found
 
 
 def rename_code(src, pattern, mapping):
-    """The design's names, applied to code only, and never to a member after a dot."""
     out = []
     changed = set()
 
@@ -175,7 +209,6 @@ def rename_code(src, pattern, mapping):
 
 
 def block_at(src, header):
-    """The extent of the brace-delimited block starting at `header`, as (start, end) or None."""
     start = src.find(header)
     if start < 0:
         return None
@@ -202,12 +235,10 @@ def block_at(src, header):
 
 
 def members(body):
-    """The names a block declares, as written after `let`, `var` or `func`."""
     return set(re.findall(r"\b(?:let|var|func)\s+([A-Za-z_][A-Za-z0-9_]*)", body))
 
 
 def trim_repeated_extensions(src, report):
-    """Removes the extensions the official Theme.swift also declares, naming each symbol it removes."""
     for header, owner, allowed in REPEATED_EXTENSIONS:
         found = block_at(src, header)
         if found is None:
@@ -227,15 +258,52 @@ def trim_repeated_extensions(src, report):
     return src
 
 
+def has_own_code(src):
+    """Whether anything of the design's own is left: a type, a free function, a global."""
+    if declared_types(src):
+        return True
+    mask = code_mask(src)
+    depth = 0
+    for index, character in enumerate(src):
+        if not mask[index]:
+            continue
+        if character == "{":
+            depth += 1
+        elif character == "}":
+            depth -= 1
+        elif depth == 0 and character not in " \t\n":
+            line_end = src.find("\n", index)
+            line = src[index:len(src) if line_end < 0 else line_end].strip()
+            if line.startswith(("import ", "//", "/*", "*", "#")):
+                continue
+            return True
+    return False
+
+
 def read(path):
     with open(path, encoding="utf-8") as handle:
         return handle.read()
 
 
 def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
+    os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
     with open(path, "w", encoding="utf-8") as handle:
         handle.write(text)
+
+
+def load_exclusions():
+    """Files the design has and the install must not write.
+
+    They are not adapted either: their types keep the names the host's own types have, so the rest of
+    the design's views keep using the host's version of them. `Pages/PageModel.swift` is one: the host
+    builds one `PageModel` per screen and the design's views read it, so the design's older copy is not
+    in the build and its name must not be prefixed away from them.
+    """
+    path = os.path.join(KIT, "Integration", "exclusions.json")
+    if not os.path.isfile(path):
+        return {}
+    data = json.load(open(path, encoding="utf-8"))
+    return {entry["path"]: entry.get("why", "") for entry in data.get("files", []) if entry.get("path")}
 
 
 def main():
@@ -243,17 +311,22 @@ def main():
         raise SystemExit("usage: adapt_overlay.py <overlay sources> <adapted sources> <report path>")
     source, destination, report_path = sys.argv[1:4]
 
+    exclusions = load_exclusions()
     files = []
+    left_out = []
     for root, _dirs, names in os.walk(source):
         for name in sorted(names):
             if name.endswith(".swift"):
                 path = os.path.join(root, name)
-                files.append((os.path.relpath(path, source), path))
+                relative = os.path.relpath(path, source)
+                if relative in exclusions:
+                    left_out.append({"file": relative, "why": exclusions[relative]})
+                    continue
+                files.append((relative, path))
     files.sort()
     if not files:
         raise SystemExit("adapt_overlay: %s holds no Swift file" % source)
 
-    # One pass to learn what the design declares, so every file is renamed with the same map.
     mapping = {}
     owners = {}
     for relative, path in files:
@@ -265,9 +338,7 @@ def main():
                     "adapt_overlay: %s declares %s, which cannot be given the design's prefix" % (relative, name)
                 )
             if name in mapping and mapping[name] != "Design" + name:
-                raise SystemExit(
-                    "adapt_overlay: %s is declared in both %s and %s" % (name, owners[name], relative)
-                )
+                raise SystemExit("adapt_overlay: %s is declared in both %s and %s" % (name, owners[name], relative))
             mapping[name] = "Design" + name
             owners.setdefault(name, relative)
 
@@ -290,7 +361,6 @@ def main():
             changed.append({"file": relative, "renamed": names, "removed": symbols})
         removed.extend(symbols)
 
-    # A name declared twice in the adapted tree is a compile error in the host module, so it is caught here.
     seen = {}
     duplicates = []
     for relative, _path in files:
@@ -304,16 +374,24 @@ def main():
     document = {
         "note": "Every difference between Overlay/ and Adapted/. Applied by scripts/adapt-lily-design.sh: each type "
         "the design declares at a file's top level is given the design's prefix, and the theme file's repeated "
-        "extensions are removed. Nothing else differs: no layout, no animation, no gesture, no number, no member.",
+        "extensions are removed. Nothing else differs: no layout, no animation, no gesture, no number, no member. "
+        "Members the design adds to the host's own types are settled against the host by the installer, which is "
+        "the only step that has both trees.",
         "renames": {name: mapping[name] for name in sorted(mapping)},
         "files": changed,
         "removedDesignSymbols": sorted(set(removed)),
-        "counts": {"files": len(files), "renamedTypes": len(mapping), "changedFiles": len(changed)},
+        "notAdapted": left_out,
+        "counts": {
+            "files": len(files),
+            "renamedTypes": len(mapping),
+            "changedFiles": len(changed),
+            "notAdapted": len(left_out),
+        },
     }
     write(report_path, json.dumps(document, indent=2) + "\n")
     print(
-        "adapt_overlay: %d file(s), %d type(s) given the design's prefix, %d file(s) changed, %d symbol(s) removed"
-        % (len(files), len(mapping), len(changed), len(set(removed)))
+        "adapt_overlay: %d file(s) adapted, %d type(s) prefixed, %d file(s) changed, %d left to the host"
+        % (len(files), len(mapping), len(changed), len(left_out))
     )
 
 

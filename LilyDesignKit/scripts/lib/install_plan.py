@@ -27,6 +27,9 @@ import tempfile
 KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 REPORT_PATH = ".lilydesign/install-report.json"
 PLAN_VERSION = 2
+# The prefix scripts/adapt-lily-design.sh gives every type the design declares, so an occurrence of a
+# host call already preceded by it is the design's, not the host's.
+DESIGN_PREFIX = "Design"
 
 
 def sha256_bytes(data):
@@ -113,7 +116,7 @@ def check_design(manifest):
 
 
 def check_adapted(records):
-    """The adapted tree must hold exactly the design's paths, and nothing else."""
+    """The adapted tree must hold exactly the design's paths the install may write, and nothing else."""
     root = os.path.join(KIT, "Adapted", "App", "Sources")
     if not os.path.isdir(root):
         die("Adapted/ is missing: run scripts/adapt-lily-design.sh")
@@ -129,10 +132,212 @@ def check_adapted(records):
         die("Adapted/ is missing %s: run scripts/adapt-lily-design.sh" % ", ".join(sorted(missing)[:5]))
     if extra:
         die("Adapted/ holds %s, which the design does not: run scripts/adapt-lily-design.sh" % ", ".join(sorted(extra)[:5]))
-    report = os.path.join(KIT, "docs", "adaptation-report.json")
-    if not os.path.isfile(report):
+    report_path = os.path.join(KIT, "docs", "adaptation-report.json")
+    if not os.path.isfile(report_path):
         die("docs/adaptation-report.json is missing: run scripts/adapt-lily-design.sh")
-    return root
+    try:
+        report = json.load(open(report_path, encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        die("docs/adaptation-report.json is not valid JSON: %s" % error)
+    return root, report
+
+
+def load_exclusions():
+    """Files the design has but the install must not write, each with its reason."""
+    path = os.path.join(KIT, "Integration", "exclusions.json")
+    if not os.path.isfile(path):
+        return {}
+    try:
+        data = json.load(open(path, encoding="utf-8"))
+    except json.JSONDecodeError as error:
+        die("Integration/exclusions.json is not valid JSON: %s" % error)
+    exclusions = {}
+    for entry in data.get("files", []):
+        if not isinstance(entry, dict) or not isinstance(entry.get("path"), str):
+            die("Integration/exclusions.json has an entry without a path")
+        if not entry.get("why"):
+            die("Integration/exclusions.json excludes %s without saying why" % entry["path"])
+        exclusions[entry["path"]] = entry["why"]
+    return exclusions
+
+
+def host_declares(host, name):
+    """Whether the host declares this member anywhere, in the app or in the packages it compiles."""
+    if name not in _HOST_NAMES:
+        _HOST_NAMES[name] = _scan_host(host, name)
+    return _HOST_NAMES[name]
+
+
+_HOST_NAMES = {}
+
+
+def _scan_host(host, name):
+    pattern = re.compile(r"\b(?:let|var|func|case|struct|class|enum|protocol|actor|typealias)\s+\(?" + re.escape(name) + r"\b")
+    for root in ("App/Sources", "Packages/YTMKit/Sources", "Widget"):
+        path = os.path.join(host, root)
+        if not os.path.isdir(path):
+            continue
+        for base, _dirs, names in os.walk(path):
+            for file in names:
+                if not file.endswith(".swift"):
+                    continue
+                try:
+                    text = read_text(os.path.join(base, file))
+                except UnicodeDecodeError:
+                    continue
+                if pattern.search(text):
+                    return True
+    return False
+
+
+# ---------------------------------------------------------------- the host's own types
+
+
+def _mask(text):
+    """One flag per character: True where it is code rather than literal or comment."""
+    mask = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            mask.extend([False] * (j - i))
+            i = j
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            mask.extend([False] * (j - i))
+            i = j
+        elif text.startswith('"""', i):
+            j = text.find('"""', i + 3)
+            j = n if j < 0 else j + 3
+            mask.extend([False] * (j - i))
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n:
+                if text[j] == "\\":
+                    j += 2
+                    continue
+                if text[j] in '"\n':
+                    j += 1
+                    break
+                j += 1
+            mask.extend([False] * (j - i))
+            i = j
+        else:
+            mask.append(True)
+            i += 1
+    return mask
+
+
+def _depths(text):
+    """The brace depth of every character, counting code only."""
+    mask = _mask(text)
+    depths = [0] * len(text)
+    depth = 0
+    for index, character in enumerate(text):
+        if not mask[index]:
+            depths[index] = depth
+            continue
+        if character == "}":
+            depth = max(0, depth - 1)
+        depths[index] = depth
+        if character == "{":
+            depth += 1
+    return depths, mask
+
+
+MEMBER_START = re.compile(
+    r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:public|internal|private|fileprivate|static|class|nonisolated|mutating|override|final)[ \t]+)*"
+    r"(?:let|var|func|case|subscript)[ \t]+\(?([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+
+
+def resolve_host_members(text, own_types, host):
+    """Drops the members a file adds to the host's own types that the host already declares.
+
+    The design was the whole app, so its files carry extensions on the framework's types (`View`,
+    `Image`, `EnvironmentValues`) and on the host's (`Route`, `PlaylistPrivacy`). Compiled beside the
+    host's own files, a member declared twice is a compile error, and a member the host lacks is
+    something the design genuinely adds. This decides which is which, member by member, against the
+    host as it is now.
+
+    Returns (text, dropped, kept, empty).
+    """
+    depths, mask = _depths(text)
+    blocks = []
+    for match in re.finditer(r"^[ \t]*(?:(?:public|internal|fileprivate|private|nonisolated)[ \t]+)*extension[ \t]+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE):
+        name = match.group(1)
+        if name in own_types:
+            continue
+        if depths[match.start()] != 0:
+            continue
+        opening = text.find("{", match.end())
+        if opening < 0 or not mask[opening]:
+            continue
+        depth = 0
+        end = None
+        for index in range(opening, len(text)):
+            if not mask[index]:
+                continue
+            if text[index] == "{":
+                depth += 1
+            elif text[index] == "}":
+                depth -= 1
+                if depth == 0:
+                    end = index + 1
+                    while end < len(text) and text[end] in " \t":
+                        end += 1
+                    if end < len(text) and text[end] == "\n":
+                        end += 1
+                    break
+        if end is None:
+            continue
+        blocks.append((match.start(), end, name, opening))
+
+    dropped = []
+    kept = []
+    cuts = []
+    for start, end, name, opening in blocks:
+        body = text[opening:end]
+        body_depths, body_mask = _depths(body)
+        # Each member of the block begins on its own line at the block's depth, one level in.
+        starts = []
+        for match in MEMBER_START.finditer(body):
+            if body_depths[match.start(1)] != 1:
+                continue
+            starts.append((match.start(), match.group(1)))
+        if not starts:
+            continue
+        members = []
+        for position, (offset, member_name) in enumerate(starts):
+            finish = starts[position + 1][0] if position + 1 < len(starts) else len(body)
+            # Back off to the line the member starts on, keeping its attributes and doc comment out of the cut.
+            line_start = body.rfind("\n", 0, offset) + 1
+            members.append((line_start, finish, member_name))
+        remove = [(line_start, finish) for line_start, finish, member_name in members if host_declares(host, member_name)]
+        for line_start, finish, member_name in members:
+            (dropped if host_declares(host, member_name) else kept).append("%s.%s" % (name, member_name))
+        if len(remove) == len(members):
+            cuts.append((start, end))
+        elif remove:
+            for line_start, finish in remove:
+                cuts.append((opening + line_start, opening + finish))
+
+    for start, end in sorted(cuts, reverse=True):
+        text = text[:start] + text[end:]
+    text = re.sub(r"\n{3,}", "\n\n", text)
+    empty = not re.search(r"^\s*(?:(?:public|internal|final|nonisolated)\s+)*(?:struct|class|enum|protocol|actor|typealias|extension|func|let|var)\b", text, re.MULTILINE)
+    return text, dropped, kept, empty
 
 
 def package_files():
@@ -206,6 +411,23 @@ def count(text, needle, skip_prefixed=False):
         total += 1
 
 
+def replace_unprefixed(text, literal, replacement):
+    """Every occurrence of `literal` that the design's own prefix does not already precede."""
+    out = []
+    index = 0
+    while True:
+        found = text.find(literal, index)
+        if found < 0:
+            out.append(text[index:])
+            return "".join(out)
+        out.append(text[index:found])
+        if text[max(0, found - len(DESIGN_PREFIX)):found] == DESIGN_PREFIX:
+            out.append(literal)
+        else:
+            out.append(replacement)
+        index = found + len(literal)
+
+
 def apply_anchor(text, anchor):
     """The file's text with one anchor applied. Raises SystemExit when the anchor is not as expected."""
     kind = anchor["kind"]
@@ -222,7 +444,7 @@ def apply_anchor(text, anchor):
             % (anchor["file"], found, literal, expected)
         )
     if kind == "replace":
-        return text.replace(literal, anchor["replacement"])
+        return replace_unprefixed(text, literal, anchor["replacement"])
     if kind == "insert-after-line":
         lines = text.split("\n")
         out = []
@@ -259,9 +481,14 @@ def apply_project_edits(text, edits):
 
 def build_plan(host):
     manifest = load_manifest()
-    records = check_design(manifest)
-    adapted_root = check_adapted(records)
+    exclusions = load_exclusions()
+    # The design's files, each checked against the manifest. The ones the install must not write are
+    # left out of the adapted tree too, so their names stay the host's.
+    records = [(relative, digest) for relative, digest in check_design(manifest) if relative not in exclusions]
+    adapted_root, adaptation = check_adapted(records)
     anchors, project_edits = load_composition()
+
+    not_installed = {entry["file"]: entry["why"] for entry in adaptation.get("notAdapted", [])}
 
     if not os.path.isdir(os.path.join(host, ".git")) and git(host, "rev-parse", "--git-dir").returncode != 0:
         die("%s is not a git repository" % host)
@@ -333,7 +560,8 @@ def build_plan(host):
             "host": host,
             "hostCommit": host_commit,
             "operations": [],
-            "counts": {"added": 0, "edited": 0, "replaced": 0},
+            "notInstalled": [{"path": path, "why": why} for path, why in not_installed.items()],
+            "counts": {"added": 0, "edited": 0, "replaced": 0, "notInstalled": len(not_installed)},
             "alreadyInstalled": True,
         }
 
@@ -348,22 +576,44 @@ def build_plan(host):
 
     operations = []
     collisions = []
+    left_out = []
+    settled = []
 
     for relative, _digest in records:
-        source = os.path.join(adapted_root, relative)
+        if relative in not_installed:
+            left_out.append({"path": relative, "why": not_installed[relative]})
+            continue
+        if relative in exclusions:
+            left_out.append({"path": relative, "why": exclusions[relative]})
+            continue
+        text = read_text(os.path.join(adapted_root, relative))
+        own = set(re.findall(r"^\s*(?:(?:public|internal|final|nonisolated|package)\s+)*(?:struct|class|enum|protocol|actor|typealias)\s+([A-Za-z_][A-Za-z0-9_]*)", text, re.MULTILINE))
+        resolved, dropped, kept, empty = resolve_host_members(text, own, host)
+        if dropped or kept:
+            settled.append({"file": relative, "dropped": dropped, "kept": kept})
+        if empty:
+            left_out.append(
+                {
+                    "path": relative,
+                    "why": "every member it declares belongs to a type the host owns and the host still declares it; "
+                    "installing it would declare the same member twice. The host's own file is in the build.",
+                }
+            )
+            continue
         # The design's own directory: no path of the host's is written, so no official file can be displaced by a
         # file that happens to share its name.
         target = "App/Sources/LilyDesign/" + relative
-        digest = sha256_file(source)
         if os.path.exists(os.path.join(host, target)):
             collisions.append(target)
             continue
+        data = resolved.encode("utf-8")
         operations.append(
             {
                 "op": "add",
                 "path": target,
                 "source": "Adapted/App/Sources/" + relative,
-                "sha256": digest,
+                "content": resolved,
+                "sha256": sha256_bytes(data),
                 "mode": "644",
             }
         )
@@ -432,10 +682,13 @@ def build_plan(host):
         "host": host,
         "hostCommit": host_commit,
         "operations": operations,
+        "notInstalled": left_out,
+        "hostMembersSettled": settled,
         "counts": {
             "added": sum(1 for o in operations if o["op"] == "add"),
             "edited": sum(1 for o in operations if o["op"] == "edit"),
             "replaced": 0,
+            "notInstalled": len(left_out),
         },
         "alreadyInstalled": False,
     }
@@ -448,9 +701,16 @@ def print_plan(plan):
     for operation in plan["operations"]:
         print("  %-5s %-44s %s" % (operation["op"], operation["path"], operation.get("anchor", "")))
     print(
-        "%d added, %d official file(s) edited, %d replaced"
-        % (plan["counts"]["added"], plan["counts"]["edited"], plan["counts"]["replaced"])
+        "%d added, %d official file(s) edited, %d replaced, %d of the design's files left to the host"
+        % (
+            plan["counts"]["added"],
+            plan["counts"]["edited"],
+            plan["counts"]["replaced"],
+            plan["counts"]["notInstalled"],
+        )
     )
+    for entry in plan["notInstalled"]:
+        print("  left to the host: %s" % entry["path"])
 
 
 # ---------------------------------------------------------------- apply
@@ -468,8 +728,10 @@ def apply_plan(plan):
         # Everything staged and hashed before the host is touched.
         for operation in plan["operations"]:
             if operation["op"] == "add":
-                source = os.path.join(KIT, operation["source"])
-                data = open(source, "rb").read()
+                if operation.get("content") is not None:
+                    data = operation["content"].encode("utf-8")
+                else:
+                    data = open(os.path.join(KIT, operation["source"]), "rb").read()
             else:
                 data = operation["content"].encode("utf-8")
             if sha256_bytes(data) != operation["sha256"]:
@@ -526,6 +788,8 @@ def apply_plan(plan):
             for operation in plan["operations"]
         ],
         "counts": plan["counts"],
+        "notInstalled": plan.get("notInstalled", []),
+        "hostMembersSettled": plan.get("hostMembersSettled", []),
     }
     write_text(os.path.join(host, REPORT_PATH), json.dumps(report, indent=2) + "\n")
     print(
@@ -586,8 +850,22 @@ def verify(host):
     report = json.load(open(report_file, encoding="utf-8"))
 
     manifest = load_manifest()
-    records = check_design(manifest)
-    adapted_root = check_adapted(records)
+    exclusions = load_exclusions()
+    records = [(relative, digest) for relative, digest in check_design(manifest) if relative not in exclusions]
+    _adapted_root, adaptation = check_adapted(records)
+    # The design's files whose own content the install writes: the rest are the host's, or declared by
+    # the host's types, and must not be in the build a second time.
+    written = {record["path"] for record in report["files"] if record["kind"] == "add"}
+    for record in report.get("notInstalled", []):
+        check(
+            not os.path.exists(os.path.join(host, "App/Sources/LilyDesign", record["path"])),
+            "%s is not in the build, as the plan said" % record["path"],
+        )
+    for entry in adaptation.get("notAdapted", []):
+        check(
+            not os.path.exists(os.path.join(host, "App/Sources/LilyDesign", entry["file"])),
+            "%s is not in the build: %s" % (entry["file"], entry["why"][:60]),
+        )
 
     print("== The design's files are the adapted ones")
     bad = []
@@ -649,6 +927,12 @@ def verify(host):
         not os.path.exists(os.path.join(host, "App/Sources/LilyDesign/Theme/Theme.swift")),
         "the design's colours live under LilyDesign/, not over the official Theme",
     )
+
+    print("== Nothing was deleted, and the design's own copies are not in the build")
+    removed = [status + " " + path for status, path in host_state(host, set()) if status.strip() == "D"]
+    check(not removed, "no file of the host's was deleted")
+    for line in removed[:10]:
+        print("        " + line)
 
     print()
     if failures:
