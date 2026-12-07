@@ -60,7 +60,7 @@ python3 "$here/scripts/lib/adapt_overlay.py" "$overlay/App/Sources" "$staging/Ap
 mkdir -p "$here/docs"
 cp "$staging/report.json" "$report"
 rm -rf "$adapted"
-mkdir -p "$adapted"
+mkdir -p "$adapted/App"
 mv "$staging/App/Sources" "$adapted/App/Sources"
 
 echo "adapt-lily-design: Overlay/ is untouched; Adapted/ holds the design's names"
