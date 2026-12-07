@@ -6,7 +6,7 @@
 LilyDesignContracts   pure values: snapshots, actions, colour maths. No SwiftUI, no host types.
         ^
         |
-LilyDesign            DesignModel, Theme, layout support. SwiftUI and the contracts, nothing else.
+LilyDesign            DesignModel, the package's own colours, layout support. SwiftUI and the contracts only.
         ^
         |
 LilyHostAdapter       compiled inside the app target, not in the package. Reads AppModel, projects it.

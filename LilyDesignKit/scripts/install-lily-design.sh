@@ -61,8 +61,8 @@ step "The kit's own files"
 
 # The design's colours get their own name, so the official Theme keeps every member upstream gives it. Idempotent:
 # a second run finds nothing to do.
-if ! sh "$here/scripts/adapt-lily-design.sh" --check > /dev/null 2>&1; then
-    [[ $dry -eq 1 ]] && echo "would adapt the overlay to DesignTheme" || sh "$here/scripts/adapt-lily-design.sh"
+if ! bash "$here/scripts/adapt-lily-design.sh" --check > /dev/null 2>&1; then
+    [[ $dry -eq 1 ]] && echo "would adapt the overlay to DesignTheme" || bash "$here/scripts/adapt-lily-design.sh"
 fi
 
 # The host's target must compile App/ as a synchronized group, which is what lets new files be compiled without the
@@ -187,8 +187,5 @@ if [[ $dry -eq 1 ]]; then
     echo "dry run: nothing was changed"
     exit 0
 fi
-if [[ -x $here/scripts/verify-lily-design.sh ]]; then
-    "$here/scripts/verify-lily-design.sh" --host "$host"
-else
-    sh "$here/scripts/verify-lily-design.sh" --host "$host"
-fi
+# bash by name, not by its executable bit: a zip handed over from a phone carries none.
+bash "$here/scripts/verify-lily-design.sh" --host "$host"

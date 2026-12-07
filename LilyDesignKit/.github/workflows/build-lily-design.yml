@@ -100,8 +100,8 @@ jobs:
         run: |
           set -euo pipefail
           # `git show` per file, out of the commit itself: the bytes are the app's, not retyped, and the manifest
-          # records each file's blob and SHA-256 as it lands.
-          sh "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" 2>&1 | tee "$RUNNER_TEMP/extract.log"
+          # records each file's blob and SHA-256 as it lands. bash, not sh: the scripts are bash.
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" 2>&1 | tee "$RUNNER_TEMP/extract.log"
 
       - name: Prove every copied file is our own, byte for byte
         env:
@@ -109,7 +109,7 @@ jobs:
         run: |
           set -euo pipefail
           # A second, independent pass that only compares: any drift between the overlay and the checkpoint fails here.
-          sh "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" --check 2>&1 | tee "$RUNNER_TEMP/verify-copy.log"
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN" --check 2>&1 | tee "$RUNNER_TEMP/verify-copy.log"
           count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
           [[ $count -gt 0 ]] || { echo "::error::the manifest names no files."; exit 1; }
           {
@@ -126,8 +126,8 @@ jobs:
           set -euo pipefail
           # One mechanical adaptation, applied to the copy: the design's colours get their own name, so the official
           # Theme and its members stay exactly as upstream has them. No view, animation or number is touched.
-          sh "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
-          sh "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
           {
             echo '### Adaptation'
             echo '```'
@@ -140,7 +140,7 @@ jobs:
           DESIGN: ${{ steps.refs.outputs.design }}
         run: |
           set -euo pipefail
-          sh "$KIT/scripts/inventory-lily-design.sh" --repo "$PWD" --ref "$DESIGN" \
+          bash "$KIT/scripts/inventory-lily-design.sh" --repo "$PWD" --ref "$DESIGN" \
             --base "$(git -C "$HOST" rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/inventory.log" || true
           grep -E '^\*\*[0-9]+ files' "$KIT/docs/inventory.md" >> "$GITHUB_STEP_SUMMARY" || true
 
@@ -149,7 +149,7 @@ jobs:
           set -euo pipefail
           # The official clone is clean by construction; the installer refuses anything else, sorts each file into
           # "replaces an official file" or "is new", and never removes a directory.
-          sh "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
           {
             echo '### Install'
             echo '```'
@@ -236,7 +236,7 @@ jobs:
       - name: Package the kit, with its checksum
         run: |
           set -euo pipefail
-          sh "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
             | tee "$RUNNER_TEMP/package.log"
 
       - name: Write the compatibility report
@@ -251,7 +251,7 @@ jobs:
         run: |
           set -euo pipefail
           # Recorded as observed. A step that did not run says so rather than claiming a pass.
-          sh "$KIT/scripts/report-compatibility.sh" \
+          bash "$KIT/scripts/report-compatibility.sh" \
             --host "$PWD/$HOST" \
             --out "$RUNNER_TEMP/compatibility-report.json" \
             --design "$DESIGN" --upstream "$UPSTREAM" --kit "$KIT_COMMIT" \
