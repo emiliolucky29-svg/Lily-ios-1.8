@@ -1,0 +1,248 @@
+# Integrates LilyDesignKit into a fresh official Lily, compiles it, and hands the results back as download links.
+#
+# Runs on a push to an integration branch, because a workflow_dispatch cannot be started from where this was written.
+# It publishes nothing to GitHub: no release, no tag, no push. The two files it makes — the kit's ZIP and, when the
+# build passed, an unsigned IPA — go to a temporary public host so they can be fetched without an account, and each is
+# downloaded again and compared by SHA-256 before its link is printed.
+name: Lily design delivery
+
+on:
+  push:
+    branches: ['integration/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lily-design-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODE_VERSION: '27.2'
+  PROJECT: Lily.xcodeproj
+  SCHEME: Lily
+  KIT: LilyDesignKit
+  HOST: host
+  # The commit our design is read from, and the official version it is integrated into.
+  DESIGN_REF: 0d9bbf8
+  UPSTREAM_REF: main
+
+jobs:
+  deliver:
+    name: Integrate, build, deliver
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - name: Check out this repository, with the whole history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: Record the commits this run is about
+        id: refs
+        run: |
+          set -euo pipefail
+          design=$(git rev-parse --verify "$DESIGN_REF^{commit}")
+          echo "design=$design" >> "$GITHUB_OUTPUT"
+          echo "design ${design:0:12}: $(git log -1 --format=%s "$design")"
+          git clone --quiet --filter=blob:none https://github.com/Visxoz/Lily-ios.git "$HOST"
+          upstream=$(git -C "$HOST" rev-parse --verify "$UPSTREAM_REF^{commit}")
+          git -C "$HOST" checkout --quiet "$upstream"
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          echo "upstream ${upstream:0:12}: $(git -C "$HOST" log -1 --format=%s)"
+          echo "kit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Check the toolchain
+        run: |
+          set -euo pipefail
+          if [[ ! -d $DEVELOPER_DIR ]]; then
+            echo "::error::Xcode $XCODE_VERSION is not at $DEVELOPER_DIR: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
+          xcodebuild -version
+          swift --version
+          echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+          {
+            echo '### Toolchain'
+            echo '```'
+            xcodebuild -version; swift --version
+            echo "iPhoneOS SDK $(xcrun --sdk iphoneos --show-sdk-version)"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Extract the design from our checkpoint
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" 2>&1 | tee "$RUNNER_TEMP/extract.log"
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" --check 2>&1 | tee "$RUNNER_TEMP/verify-copy.log"
+          count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
+          echo "**$count files** extracted from the checkpoint and verified against their blobs." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Adapt the design's names, and inventory it
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/inventory-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" \
+            --base "$(git -C "$HOST" rev-parse HEAD)" 2>&1 | tee "$RUNNER_TEMP/inventory.log" || true
+          { echo '### Adaptation'; echo '```'; cat "$RUNNER_TEMP/adapt.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Install into the official checkout
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          { echo '### Install'; echo '```'; sed -n '/Sorting the overlay/,$p' "$RUNNER_TEMP/install.log" | head -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: The kit's own tests
+        id: kit_tests
+        continue-on-error: true
+        run: |
+          cd "$KIT"
+          swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
+
+      - name: The official app's tests
+        id: host_tests
+        continue-on-error: true
+        run: |
+          cd "$HOST/Packages/YTMKit"
+          swift test -Xswiftc -warnings-as-errors 2>&1 | tee "$RUNNER_TEMP/host-tests.log"
+
+      - name: Lint, as the official CI does
+        id: lint
+        continue-on-error: true
+        run: |
+          cd "$HOST"
+          zsh scripts/lint.sh 2>&1 | tee "$RUNNER_TEMP/lint.log"
+
+      - name: Build the app with the design in it
+        id: build
+        continue-on-error: true
+        run: |
+          cd "$HOST"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$RUNNER_TEMP/DerivedData" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            build -quiet > "$RUNNER_TEMP/build.log" 2>&1 || true
+          # The errors alone, compact, so the log is readable: a compiler error names the file, the line and the type.
+          grep -E '(error|warning): ' "$RUNNER_TEMP/build.log" | sed 's|'"$PWD"'/||' | sort -u | head -200 \
+            > "$RUNNER_TEMP/errors.txt" || true
+          total=$(grep -cE 'error: ' "$RUNNER_TEMP/build.log" || true)
+          echo "compiler errors: $total"
+          echo "compiler errors: $total" >> "$GITHUB_STEP_SUMMARY"
+          if [[ $total -eq 0 ]] && grep -q 'BUILD SUCCEEDED' "$RUNNER_TEMP/build.log"; then
+            echo '### Build' >> "$GITHUB_STEP_SUMMARY"; echo 'BUILD SUCCEEDED' >> "$GITHUB_STEP_SUMMARY"
+          else
+            {
+              echo '### Build: the first errors'
+              echo '```'
+              head -60 "$RUNNER_TEMP/errors.txt"
+              echo '```'
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+      - name: Package the kit
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
+            | tee "$RUNNER_TEMP/package.log"
+
+      - name: Package an unsigned IPA, if the app compiled
+        id: ipa
+        if: ${{ steps.build.outcome == 'success' }}
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          zsh scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/ipa.log" | tail -5
+          cp build/Lily.ipa "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa"
+          ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-Unsigned.ipa > Lily-Custom-Unsigned.ipa.sha256 )
+          echo "result=passed" >> "$GITHUB_OUTPUT"
+
+      - name: Write the compatibility report
+        if: always()
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          KIT_COMMIT: ${{ steps.refs.outputs.kit }}
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/report-compatibility.sh" \
+            --host "$PWD/$HOST" \
+            --out "$RUNNER_TEMP/compatibility-report.json" \
+            --design "$DESIGN" --upstream "$UPSTREAM" --kit "$KIT_COMMIT" \
+            --tests "kit: ${{ steps.kit_tests.outcome }}, official: ${{ steps.host_tests.outcome }}" \
+            --build "${{ steps.build.outcome }}" \
+            --note "Integrated on GitHub Actions into the official checkout at ${UPSTREAM:0:12}." || true
+          if [[ -f $RUNNER_TEMP/compatibility-report.json ]]; then
+            { echo '### Compatibility'; echo '```json'; cat "$RUNNER_TEMP/compatibility-report.json"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Publish the files to a temporary host, and prove each link serves them
+        if: always()
+        run: |
+          set -euo pipefail
+          upload() {
+            local file=$1 label=$2 url="" sha size served
+            [[ -s $file ]] || { echo "DOWNLOAD_${label}_STATUS=absent"; return 0; }
+            sha=$(shasum -a 256 "$file" | cut -d' ' -f1)
+            size=$(wc -c < "$file" | tr -d ' ')
+            # catbox keeps a file indefinitely and needs no account; litterbox is the 72-hour fallback, tmpfiles the last.
+            for attempt in 1 2; do
+              url=$(curl -sS --max-time 900 -F "reqtype=fileupload" -F "fileToUpload=@$file" \
+                https://catbox.moe/user/api.php 2>/dev/null || true)
+              [[ $url == https://* ]] && break
+              url=""
+              sleep 5
+            done
+            if [[ -z $url ]]; then
+              url=$(curl -sS --max-time 900 -F "reqtype=fileupload" -F "time=72h" -F "fileToUpload=@$file" \
+                https://litterbox.catbox.moe/resources/internals/api.php 2>/dev/null || true)
+              [[ $url == https://* ]] || url=""
+            fi
+            if [[ -z $url ]]; then
+              echo "DOWNLOAD_${label}_STATUS=upload-failed"
+              return 0
+            fi
+            # Fetch it back and compare: a link nobody has checked is not a delivery.
+            served="$RUNNER_TEMP/served-${label}"
+            if curl -sSL --max-time 1800 -o "$served" "$url" \
+               && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
+               && [[ $(shasum -a 256 "$served" | cut -d' ' -f1) == "$sha" ]]; then
+              echo "DOWNLOAD_${label}_STATUS=verified"
+            else
+              echo "DOWNLOAD_${label}_STATUS=served-differs"
+            fi
+            echo "DOWNLOAD_${label}_URL=$url"
+            echo "DOWNLOAD_${label}_SHA256=$sha"
+            echo "DOWNLOAD_${label}_BYTES=$size"
+          }
+          {
+            upload "$RUNNER_TEMP/LilyDesignKit-source.zip" "KIT"
+            upload "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" "IPA"
+            upload "$RUNNER_TEMP/compatibility-report.json" "REPORT"
+            upload "$KIT/docs/extraction-manifest.json" "MANIFEST"
+          } | tee "$RUNNER_TEMP/downloads.txt"
+          { echo '### Downloads'; echo '```'; cat "$RUNNER_TEMP/downloads.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep everything as an artifact too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesign-delivery
+          path: |
+            ${{ runner.temp }}/LilyDesignKit-source.zip
+            ${{ runner.temp }}/Lily-Custom-Unsigned.ipa
+            ${{ runner.temp }}/compatibility-report.json
+            ${{ runner.temp }}/downloads.txt
+            ${{ runner.temp }}/errors.txt
+            ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 30
