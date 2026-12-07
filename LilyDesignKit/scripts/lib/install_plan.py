@@ -964,6 +964,12 @@ def main():
     host = os.path.abspath(host)
     if not os.path.isdir(host):
         die("%s is not a directory" % host)
+    if plan_out:
+        # A dry run writes nothing in the host, so its plan cannot go there either: an output path inside
+        # the checkout would be a file the run created, which is what a dry run must not do.
+        plan_out = os.path.abspath(plan_out)
+        if plan_out == host or plan_out.startswith(host + os.sep):
+            die("--plan-out must be outside the host: a dry run writes nothing there")
 
     if command == "verify":
         verify(host)

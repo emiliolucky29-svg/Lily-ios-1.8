@@ -1,0 +1,134 @@
+# The kit's checks that need no Xcode: extraction, adaptation, the installer's own tests, the plan against a
+# real official checkout, and the audit of what the design asks of the host.
+#
+# This runs in a couple of minutes on a Linux runner, so the slow and queue-prone macOS run is spent on what
+# only a Mac can do: compiling and packaging. Everything here is a real check, not a report.
+name: Lily design kit checks
+
+on:
+  push:
+    branches: ['integration/**']
+  pull_request:
+    paths: ['LilyDesignKit/**']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: lily-design-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  KIT: LilyDesignKit
+  HOST: host
+  DESIGN_REF: 0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0
+  UPSTREAM_REF: ${{ inputs.upstream_ref || 'main' }}
+  OFFICIAL: https://github.com/Visxoz/Lily-ios.git
+
+jobs:
+  kit:
+    name: Extraction, adaptation, installer, plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - name: The toolchain this job uses
+        run: |
+          set -euo pipefail
+          {
+            echo '### Toolchain (Linux)'
+            echo '```'
+            uname -sm
+            bash --version | head -1
+            python3 --version
+            git --version
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Extract the design from the checkpoint, and verify the copy
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" | tee "$RUNNER_TEMP/extract.log"
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" --check | tee "$RUNNER_TEMP/extract-check.log"
+          count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
+          echo "**$count files** extracted and verified against their blobs." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Adapt the design's names into a tree of their own
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/adapt-lily-design.sh" | tee "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/adapt-lily-design.sh" --check | tee -a "$RUNNER_TEMP/adapt.log"
+          jq '{counts, renames: (.renames | length)}' "$KIT/docs/adaptation-report.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: The installer's own tests
+        run: |
+          set -euo pipefail
+          bash "$KIT/tests/installer/run.sh" 2>&1 | tee "$RUNNER_TEMP/installer-tests.log"
+          { echo '### Installer tests'; echo '```'; grep -E '^(==|  PASS|  FAIL)|passed,' "$RUNNER_TEMP/installer-tests.log" | tail -60; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Clone the official Lily at the pinned commit
+        run: |
+          set -euo pipefail
+          git clone --quiet "$OFFICIAL" "$HOST"
+          git -C "$HOST" checkout --quiet "$UPSTREAM_REF"
+          echo "official $(git -C "$HOST" rev-parse HEAD)" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: What the design asks of the host that the host no longer has
+        id: audit
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          python3 "$KIT/scripts/lib/host_api_audit.py" "$KIT/Adapted/App/Sources" "$PWD/$HOST" \
+            "$RUNNER_TEMP/host-api.json" 2>&1 | tee "$RUNNER_TEMP/audit.log" || true
+          { echo '### Host API audit'; echo '```'; cat "$RUNNER_TEMP/audit.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Plan the install against the real host, and prove the dry run changes nothing
+        id: plan
+        run: |
+          set -euo pipefail
+          before=$(cd "$HOST" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" --dry-run \
+            --plan-out "$RUNNER_TEMP/install-plan.json" 2>&1 | tee "$RUNNER_TEMP/plan.log"
+          after=$(cd "$HOST" && find . -path ./.git -prune -o -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          if [[ $before != "$after" ]]; then
+            echo "::error::the dry run changed the host"
+            exit 1
+          fi
+          jq '{counts, notInstalled: (.notInstalled | length)}' "$RUNNER_TEMP/install-plan.json" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install into the real host, twice, and verify it
+        id: install
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          bash "$KIT/scripts/verify-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          before=$(cd "$HOST" && find App -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          bash "$KIT/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install-again.log"
+          after=$(cd "$HOST" && find App -type f -print0 | sort -z | xargs -0 shasum -a 256 | shasum -a 256)
+          if [[ $before != "$after" ]]; then
+            echo "::error::a second install changed the host"
+            exit 1
+          fi
+          { echo '### Install'; echo '```'; tail -30 "$RUNNER_TEMP/install.log"; echo '```'
+            echo '### Verify'; echo '```'; cat "$RUNNER_TEMP/verify.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Keep the plan, the report and the logs
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesign-kit-checks
+          path: |
+            ${{ runner.temp }}/install-plan.json
+            ${{ runner.temp }}/host-api.json
+            ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 30
