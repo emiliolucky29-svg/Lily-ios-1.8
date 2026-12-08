@@ -103,6 +103,12 @@ step "The two files left to the host are still the design's"
 python3 "$here/scripts/lib/host_equivalence_audit.py" "$here" "$host" "$out/host-equivalence.json" \
     | tee "$out/equivalence.log"
 
+step "What the design asks of the host that the host no longer has"
+# A name the design calls and the host has never declared. Not fatal on its own — a profile may already answer
+# for it — so it is recorded and printed, and the install below is what refuses a member that is really gone.
+python3 "$here/scripts/lib/host_api_audit.py" "$here/Adapted/App/Sources" "$host" "$out/host-api.json" \
+    | tee "$out/host-api.log" || true
+
 step "Install, verify, and install again"
 bash "$here/scripts/install-lily-design.sh" --host "$host" | tee "$out/install.log"
 bash "$here/scripts/verify-lily-design.sh" --host "$host" | tee "$out/verify.log"
