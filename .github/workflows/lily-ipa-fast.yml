@@ -1,0 +1,386 @@
+# The shortest path to a testable IPA: the official Lily at v1.0.8, this kit installed into it, compiled for a
+# physical iPhone, packaged, validated, and published with its SHA-256.
+#
+# It exists because GitHub's macOS arm64 runners are short of capacity (actions/runner-images#15291): a job that is
+# never given a machine is cancelled after 15 minutes, and a workflow that spends its first hour on tests and audits
+# loses the machine it waited for. This one does the nine things an IPA needs and nothing else, so whatever runner it
+# gets is spent on the file. The full delivery — the kit's own tests, the official tests, the lint, the ZIP gate in a
+# second clean checkout, and the build on the release before — stays in lily-design-delivery.yml, started by hand
+# once there is a file to test.
+#
+# It replaces nothing: the official checkout is cloned and the design is added to it, as the installer always does.
+name: Lily IPA (fast)
+
+on:
+  push:
+    branches: ['integration/**']
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
+  workflow_dispatch:
+    inputs:
+      upstream_ref:
+        description: The official Lily commit, branch or tag to install into
+        required: false
+        default: 36221093f07f0f1d97b1bba52baf3bfa2191c268
+      commit:
+        description: The commit of this branch to build; empty for the branch tip
+        required: false
+        default: ''
+
+permissions:
+  contents: read
+
+concurrency:
+  # Keyed by the commit, as in the delivery: no push replaces a build that is waiting for a machine or building.
+  group: lily-ipa-${{ inputs.commit || github.sha }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+  XCODE_VERSION: '27.2'
+  PROJECT: Lily.xcodeproj
+  SCHEME: Lily
+  KIT: LilyDesignKit
+  HOST: host
+  DESIGN_REF: 0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0
+  # v1.0.8, the release this build is: pinned, so the file names the version it really is.
+  UPSTREAM_REF: 36221093f07f0f1d97b1bba52baf3bfa2191c268
+  OFFICIAL: https://github.com/Visxoz/Lily-ios.git
+  EXPECTED_VERSION: '1.0.8'
+
+jobs:
+  ipa:
+    name: Build the unsigned IPA
+    runs-on: xcode-27
+    timeout-minutes: 180
+    permissions:
+      # Write, so the run leaves its file and its record on branches of this repository; nothing is pushed anywhere
+      # else, and no release or tag is made.
+      contents: write
+    steps:
+      - name: Check out this repository, with the whole history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # The checkpoint the design is extracted from is an older commit: `git show` needs it.
+          fetch-depth: 0
+          ref: ${{ inputs.commit || github.sha }}
+
+      - name: Record the commits, and clone the official checkout at v1.0.8
+        id: refs
+        run: |
+          set -euo pipefail
+          design=$(git rev-parse --verify "$DESIGN_REF^{commit}")
+          echo "design=$design" >> "$GITHUB_OUTPUT"
+          git clone --quiet "$OFFICIAL" "$HOST"
+          git -C "$HOST" checkout --quiet "$UPSTREAM_REF"
+          upstream=$(git -C "$HOST" rev-parse HEAD)
+          echo "upstream=$upstream" >> "$GITHUB_OUTPUT"
+          kit=$(git rev-parse HEAD)
+          echo "kit=$kit" >> "$GITHUB_OUTPUT"
+          if [[ $upstream != "$UPSTREAM_REF" ]]; then
+            echo "::error::the official checkout is $upstream, not $UPSTREAM_REF"
+            exit 1
+          fi
+          # That this commit really is the release it is called: the tag that points at it, when the clone has tags.
+          tags=$(git -C "$HOST" tag --points-at HEAD | tr '\n' ' ')
+          echo "official tags: ${tags:-none}"
+          {
+            echo '### Commits'
+            echo '```'
+            echo "official ${upstream:0:12}  ${tags:-no tag}"
+            echo "design   ${design:0:12}"
+            echo "kit      ${kit:0:12}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Check the toolchain, and the SDK it has
+        run: |
+          set -euo pipefail
+          if [[ ! -d $DEVELOPER_DIR ]]; then
+            echo "::error::Xcode $XCODE_VERSION is not at $DEVELOPER_DIR: $(ls -d /Applications/Xcode*.app 2>/dev/null | tr '\n' ' ')"
+            exit 1
+          fi
+          xcodebuild -version
+          swift --version
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
+          {
+            echo '### Toolchain'
+            echo '```'
+            xcodebuild -version
+            echo "iPhoneOS SDK $sdk"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Extract the design from the checkpoint, and verify the copy
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" 2>&1 | tee "$RUNNER_TEMP/extract.log"
+          bash "$KIT/scripts/extract-lily-design.sh" --repo "$PWD" --ref "$DESIGN_REF" --check 2>&1 | tee "$RUNNER_TEMP/extract-check.log"
+          count=$(jq '.files | length' "$KIT/docs/extraction-manifest.json")
+          echo "**$count files** extracted from the checkpoint and verified against their blobs." >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Adapt the design's names into a tree of their own
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/adapt-lily-design.sh" 2>&1 | tee "$RUNNER_TEMP/adapt.log"
+          bash "$KIT/scripts/adapt-lily-design.sh" --check 2>&1 | tee -a "$RUNNER_TEMP/adapt.log"
+
+      - name: Pack the kit, and take the SHA-256 of the ZIP that is installed
+        id: kit
+        run: |
+          set -euo pipefail
+          bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" 2>&1 \
+            | tee "$RUNNER_TEMP/package.log"
+          sha=$(shasum -a 256 "$RUNNER_TEMP/LilyDesignKit-source.zip" | cut -d' ' -f1)
+          bytes=$(wc -c < "$RUNNER_TEMP/LilyDesignKit-source.zip" | tr -d ' ')
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "bytes=$bytes" >> "$GITHUB_OUTPUT"
+          echo "kit ZIP $sha, $bytes bytes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install the ZIP into the official checkout, and verify what it wrote
+        run: |
+          set -euo pipefail
+          # Unpacked into a directory of its own: what is installed is what the ZIP holds, not this checkout.
+          rm -rf "$RUNNER_TEMP/unpacked"
+          mkdir -p "$RUNNER_TEMP/unpacked"
+          unzip -q "$RUNNER_TEMP/LilyDesignKit-source.zip" -d "$RUNNER_TEMP/unpacked"
+          kit="$RUNNER_TEMP/unpacked/$(basename "$KIT")"
+          [[ -d $kit ]] || { echo "::error::the ZIP has no $(basename "$KIT") folder"; exit 1; }
+          bash "$kit/scripts/install-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/install.log"
+          bash "$kit/scripts/verify-lily-design.sh" --host "$PWD/$HOST" 2>&1 | tee "$RUNNER_TEMP/verify.log"
+          { echo '### Install'; echo '```'; tail -25 "$RUNNER_TEMP/install.log"; echo '```'
+            echo '### Verify'; echo '```'; cat "$RUNNER_TEMP/verify.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Compile for a physical iPhone, and package the IPA
+        id: build
+        continue-on-error: true
+        run: |
+          set -uo pipefail
+          cd "$HOST"
+          # The official procedure, unchanged: resolve, compile for iphoneos, package, validate. Only the file's
+          # name and the publishing to artifacts/ are this workflow's.
+          if zsh scripts/build-ipa.sh --no-publish --ipa-name "Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa" \
+               > "$RUNNER_TEMP/ipa.log" 2>&1; then
+            echo "result=passed" >> "$GITHUB_OUTPUT"
+            echo 'BUILD SUCCEEDED' | tee -a "$GITHUB_STEP_SUMMARY"
+          else
+            echo "result=failed" >> "$GITHUB_OUTPUT"
+            echo 'the build failed; the compiler errors are below' | tee -a "$GITHUB_STEP_SUMMARY"
+          fi
+          # Every error, from the build log the script wrote, so a failure here names what to fix in the kit.
+          grep -hE '(error|warning): ' build/logs/*.log 2>/dev/null | sed "s|$PWD/||" | sort -u \
+            > "$RUNNER_TEMP/errors.txt" || true
+          total=$(grep -cE 'error: ' "$RUNNER_TEMP/errors.txt" 2>/dev/null || true)
+          echo "compiler errors: ${total:-0}" | tee -a "$GITHUB_STEP_SUMMARY"
+          if [[ ${total:-0} -gt 0 ]]; then
+            { echo '### The first errors'; echo '```'; head -60 "$RUNNER_TEMP/errors.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          fi
+          tail -20 "$RUNNER_TEMP/ipa.log" || true
+          version=$(sed -n 's/^VERSION=//p' "$RUNNER_TEMP/ipa.log" | head -1)
+          echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
+          echo "built version: ${version:-unknown}"
+          [[ -f build/Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa ]] || echo 'no IPA was written'
+
+      - name: Validate the IPA, and prove the design is in it
+        id: ipa
+        if: ${{ steps.build.outputs.result == 'passed' }}
+        run: |
+          set -euo pipefail
+          cd "$HOST"
+          name="Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa"
+          ipa="$RUNNER_TEMP/$name"
+          [[ -f build/$name ]] || { echo "::error::the build wrote no build/$name"; exit 1; }
+          cp "build/$name" "$ipa"
+
+          # The official validator, which is fatal here: an IPA that fails it is not handed over.
+          bash scripts/validate-ipa.sh "$ipa" --expected-bundle-id local.lily.ios \
+            --expected-version "$EXPECTED_VERSION" 2>&1 | tee "$RUNNER_TEMP/ipa-validate.log"
+
+          # And the things this build is about, read from the file itself rather than from the log.
+          rm -rf "$RUNNER_TEMP/ipa-check"
+          mkdir -p "$RUNNER_TEMP/ipa-check"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-check"
+          app=$(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' | head -1)
+          [[ -n $app ]] || { echo "::error::the archive has no Payload/*.app"; exit 1; }
+          binary="$app/$(basename "$app" .app)"
+          pb() { /usr/libexec/PlistBuddy -c "Print $1" "$app/Info.plist" 2>/dev/null || true; }
+          built_version=$(pb CFBundleShortVersionString)
+          built_id=$(pb CFBundleIdentifier)
+          [[ $built_version == "$EXPECTED_VERSION" ]] \
+            || { echo "::error::the app is version '$built_version', not $EXPECTED_VERSION"; exit 1; }
+          [[ $built_id == local.lily.ios ]] \
+            || { echo "::error::the app's bundle id is '$built_id', not local.lily.ios"; exit 1; }
+          file "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
+          file "$binary" | grep -q 'Mach-O 64-bit executable arm64' \
+            || { echo "::error::$binary is not an arm64 Mach-O executable"; exit 1; }
+          # The design's own types are in the app's binary, which is what makes it this app and not the official one.
+          design_in_binary=no
+          if strings "$binary" | grep -q 'DesignNowPlayingScreen'; then design_in_binary=yes; fi
+          views=$(strings "$binary" | grep -cE '^Design[A-Za-z]+$' || true)
+          [[ $design_in_binary == yes ]] \
+            || { echo "::error::the app binary does not name the design's views: this is the official player"; exit 1; }
+          sha=$(shasum -a 256 "$ipa" | cut -d' ' -f1)
+          bytes=$(wc -c < "$ipa" | tr -d ' ')
+          ( cd "$RUNNER_TEMP" && shasum -a 256 "$name" > "$name.sha256" )
+          {
+            echo 'sha256='$sha
+            echo 'bytes='$bytes
+            echo 'designInBinary='$design_in_binary
+            echo 'designSymbols='$views
+            echo 'version='$built_version
+            echo 'bundleId='$built_id
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo '### The IPA'
+            echo '```'
+            echo "file      $name"
+            echo "bytes     $bytes"
+            echo "sha256    $sha"
+            echo "version   $built_version"
+            echo "bundle id $built_id"
+            echo "design    $views design symbols, DesignNowPlayingScreen present"
+            echo '```'
+            echo '**This is a test build.** It is unsigned, it is not a release, and signing it is the reader’s decision.'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish the IPA, its checksum and the kit, and prove each link serves them
+        if: always()
+        env:
+          PUBLISH_GIT_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+          PUBLISH_GIT_RAW: https://raw.githubusercontent.com/${{ github.repository }}
+          PUBLISH_GIT_BRANCH: lilydesign-files
+        run: |
+          set -uo pipefail
+          # A folder of its own per commit, added to rather than replaced, so a link this run prints goes on
+          # serving this run's bytes when a later run is made.
+          stamp=$(git rev-parse --short=12 HEAD)
+          publish() { PUBLISH_GIT_PATH="$stamp/$3" bash "$KIT/scripts/publish-file.sh" --file "$1" --label "$2"; }
+          {
+            publish "$RUNNER_TEMP/Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa" IPA \
+              "Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa"
+            publish "$RUNNER_TEMP/Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa.sha256" IPASHA \
+              "Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa.sha256"
+            publish "$RUNNER_TEMP/LilyDesignKit-source.zip" KIT LilyDesignKit-source.zip
+          } | tee "$RUNNER_TEMP/downloads.txt"
+          { echo '### Downloads'; echo '```'; cat "$RUNNER_TEMP/downloads.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Record the file, its hash and the errors on a branch of its own
+        if: always()
+        env:
+          DESIGN: ${{ steps.refs.outputs.design }}
+          UPSTREAM: ${{ steps.refs.outputs.upstream }}
+          KIT_SHA: ${{ steps.kit.outputs.sha256 }}
+          KIT_BYTES: ${{ steps.kit.outputs.bytes }}
+          BUILD: ${{ steps.build.outputs.result }}
+          IPA_SHA: ${{ steps.ipa.outputs.sha256 }}
+          IPA_BYTES: ${{ steps.ipa.outputs.bytes }}
+          IPA_VERSION: ${{ steps.ipa.outputs.version }}
+          DESIGN_IN_BINARY: ${{ steps.ipa.outputs.designInBinary }}
+          DESIGN_SYMBOLS: ${{ steps.ipa.outputs.designSymbols }}
+        run: |
+          set -uo pipefail
+          at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          mkdir -p "$RUNNER_TEMP/record"
+          errors='[]'
+          if [[ -s $RUNNER_TEMP/errors.txt ]]; then
+            errors=$(head -150 "$RUNNER_TEMP/errors.txt" | jq -Rsc 'split("\n") | map(select(length > 0))')
+          fi
+          downloads='{}'
+          if [[ -s $RUNNER_TEMP/downloads.txt ]]; then
+            downloads=$(awk -F= '
+              /^DOWNLOAD_(.*)_URL=/    { url[$1] = substr($0, index($0, "=") + 1) }
+              /^DOWNLOAD_(.*)_SHA256=/ { sha[$1] = substr($0, index($0, "=") + 1) }
+              /^DOWNLOAD_(.*)_STATUS=/ { st[$1]  = substr($0, index($0, "=") + 1) }
+              END {
+                for (k in url) {
+                  label = k; gsub(/^DOWNLOAD_|_URL$/, "", label)
+                  printf "%s\t%s\t%s\t%s\n", label, url[k], sha[k], st[k]
+                }
+              }' "$RUNNER_TEMP/downloads.txt" \
+              | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t")
+                  | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
+          fi
+          xcode=$(xcodebuild -version 2>/dev/null | tr '\n' ' ' | sed 's/ *$//')
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version 2>/dev/null || echo unknown)
+          jq -n \
+            --arg at "$at" \
+            --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg kitCommit "$(git rev-parse HEAD)" \
+            --arg design "${DESIGN:-unknown}" --arg upstream "${UPSTREAM:-unknown}" \
+            --arg kitSha "${KIT_SHA:-unknown}" \
+            --argjson kitBytes "${KIT_BYTES:-0}" \
+            --arg build "${BUILD:-not run}" \
+            --arg ipaSha "${IPA_SHA:-unknown}" --argjson ipaBytes "${IPA_BYTES:-0}" \
+            --arg ipaVersion "${IPA_VERSION:-unknown}" \
+            --arg designInBinary "${DESIGN_IN_BINARY:-no}" --argjson designSymbols "${DESIGN_SYMBOLS:-0}" \
+            --arg xcode "$xcode" --arg sdk "$sdk" \
+            --argjson downloads "$downloads" --argjson errors "$errors" \
+            '{at: $at, run: $run, kind: "ipa", kitCommit: $kitCommit, designSource: $design,
+              upstream: $upstream, officialVersion: "1.0.8",
+              toolchain: {xcode: $xcode, iphoneosSDK: $sdk, runner: "xcode-27"},
+              kit: {sha256: $kitSha, bytes: $kitBytes},
+              ipa: {name: "Lily-1.0.8-Custom-Unsigned.ipa", sha256: $ipaSha, bytes: $ipaBytes,
+                    version: $ipaVersion, designInBinary: ($designInBinary == "yes"),
+                    designSymbols: $designSymbols},
+              outcomes: {build: $build, ipa: (if $ipaSha == "unknown" then "not run" else "passed" end)},
+              downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
+          sha=$(git rev-parse HEAD)
+          cp "$RUNNER_TEMP/record/links.json" "$RUNNER_TEMP/record/links-${sha:0:12}.json"
+          # The same document beside the file it describes, so a download is never a file without its commit,
+          # its toolchain, its size and its hash.
+          if [[ -s $RUNNER_TEMP/Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa ]]; then
+            PUBLISH_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            PUBLISH_GIT_RAW="https://raw.githubusercontent.com/${{ github.repository }}" \
+            PUBLISH_GIT_BRANCH=lilydesign-files \
+            PUBLISH_GIT_PATH="${sha:0:12}/manifest.json" \
+              bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/record/links.json" --label MANIFEST \
+              2>&1 | tee -a "$RUNNER_TEMP/record/manifest-publish.log" || true
+          fi
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/links-${sha:0:12}.json" --branch lilydesign-deliveries \
+              --message "IPA for ${sha:0:12} at $at" || true
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/links.json" --branch lilydesign-delivery \
+              --message "IPA for ${sha:0:12} at $at" || true
+
+      - name: Keep the files as an artifact too
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lily-IPA
+          path: |
+            ${{ runner.temp }}/Lily-1.0.8-Custom-Unsigned.ipa
+            ${{ runner.temp }}/Lily-1.0.8-Custom-Unsigned.ipa.sha256
+            ${{ runner.temp }}/LilyDesignKit-source.zip
+            ${{ runner.temp }}/downloads.txt
+            ${{ runner.temp }}/errors.txt
+            ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 30
+
+      # Every step that can fail is continue-on-error, so the file is published and the record written either way.
+      # This is the step that decides the job's colour, so a red build can never be read as a green one.
+      - name: The result, as the job's own status
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outputs.result }}
+          IPA: ${{ steps.ipa.outcome }}
+        run: |
+          set -euo pipefail
+          if [[ ${BUILD:-} != passed ]]; then
+            echo "::error::the app did not compile; the errors are in the record and the run's summary"
+            exit 1
+          fi
+          if [[ ${IPA:-} != success ]]; then
+            echo "::error::the app compiled but no validated IPA was produced"
+            exit 1
+          fi
+          echo 'The app compiled and the IPA passed validation.' | tee -a "$GITHUB_STEP_SUMMARY"

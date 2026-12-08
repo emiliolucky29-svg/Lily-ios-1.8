@@ -1,9 +1,11 @@
 # Installs LilyDesignKit into a clean checkout of the official Lily, compiles it, and hands the results back as
 # download links.
 #
-# It runs on a push to an integration branch, because a workflow_dispatch cannot be started from here. Started by
-# hand with `commit` set, it delivers that commit instead, so a delivery can be repeated for a commit already
-# pushed. Concurrency is keyed by the commit: no push replaces a delivery that is waiting or building.
+# It is started by hand, never by a push: GitHub's macOS arm64 runners are short of capacity
+# (actions/runner-images#15291), and a push that started both this and lily-ipa-fast.yml put two jobs in the queue
+# for one machine, so neither was acquired. The IPA comes first; this is the full delivery, run once there is a file
+# to test. With `commit` set it delivers that commit, so a delivery can be repeated without a push. Concurrency is
+# keyed by the commit: no run replaces one that is waiting or building.
 #
 # It publishes nothing to GitHub: no release, no tag. The files it makes — the kit's ZIP, the unsigned IPA and the
 # reports — go to a temporary public host so they can be fetched without an account, and each is downloaded again and
@@ -16,12 +18,6 @@
 name: Lily design delivery
 
 on:
-  push:
-    branches: ['integration/**']
-    # A push that only writes a document changes nothing the build could disagree with, so it starts no build.
-    paths-ignore:
-      - '**/*.md'
-      - 'docs/**'
   workflow_dispatch:
     inputs:
       upstream_ref:
