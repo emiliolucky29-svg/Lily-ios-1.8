@@ -45,7 +45,12 @@ Three different causes, each with its own fix:
 2. **Our own concurrency setting.** `concurrency: { group: lily-design-${{ github.ref }}, cancel-in-progress: true }`
    replaced the queued macOS job with a newer one on every push, so the queue was never reached:
    *"Canceling since a higher priority waiting request for lily-design-refs/heads/integration/lilydesign exists"*.
-   Fixed: the delivery job now has one group and `cancel-in-progress: false`, so a push waits its turn.
+   One group with `cancel-in-progress: false` was not enough either: GitHub holds one *pending* run per group and
+   drops an older pending one without a word, so a push still replaced the delivery that was waiting — run 34 was
+   dropped that way when run 35 was created. Both workflows are now keyed by the commit
+   (`group: lily-design-delivery-${{ inputs.commit || github.sha }}`, `lily-design-kit-${{ github.sha }}`), so no run
+   can replace another, and `workflow_dispatch` with its `commit` input repeats a delivery for a commit already
+   pushed without touching the branch.
 3. **Capacity of the image.** `xcode-27` is a smaller pool than `ubuntu-latest`, and a job can sit queued for a long
    time before a runner is free — the first successful macOS run took 8 m 26 s of work after a long wait. There is
    nothing in the workflow to fix for this one; it is waited out, and the Linux job exists so that the kit itself

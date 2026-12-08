@@ -278,6 +278,13 @@ jobs:
             echo "::warning::the app binary does not name the design's views; the IPA may be the official app"
             echo "designInBinary=no" >> "$GITHUB_OUTPUT"
           fi
+          # Said where the file is, not only in the document beside it: a test build is not a release, and
+          # signing it is the reader's decision.
+          {
+            echo
+            echo '**This is a test build.** It is unsigned, it is not a release, and it is the app as this run'
+            echo 'built it. Its SHA-256 is beside it in the run’s artifacts and in the delivery record.'
+          } >> "$GITHUB_STEP_SUMMARY"
           echo "result=passed" >> "$GITHUB_OUTPUT"
 
       - name: The ZIP's gate, from the ZIP itself into a second clean checkout
