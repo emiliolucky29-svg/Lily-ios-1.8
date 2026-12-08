@@ -11,8 +11,9 @@ the connections that make it run on the official app's services.
   manifest at `docs/extraction-manifest.json` names each file, the blob it came from and its SHA-256.
 - **It is not a second app.** It holds no player, no queue, no library and no network. It reads the host's one set of
   services through small contracts, and sends actions back to the same methods the official screens call.
-- **It is not finished.** See `docs/verification.md`: the contracts and the design's own numbers are tested, and the
-  views have not yet been compiled against a host. Nothing here claims otherwise.
+- **It is not finished.** See `docs/verification.md`. The compiler has read every one of the design's files against
+  the current host and named two lines, both in the adaptation's own output, now fixed; the build that says whether
+  the app links has not finished, so there is no IPA yet. Nothing here claims otherwise.
 
 ## Layout
 
@@ -20,8 +21,8 @@ the connections that make it run on the official app's services.
 |---|---|
 | `Sources/LilyDesignContracts` | the presentation snapshots, actions and colour maths the design reads |
 | `Sources/LilyDesign` | `DesignModel`, `Theme`, the layout support and the coverage record |
-| `Overlay/App/Sources/...` | the design's own source, mirroring the host's paths, copied over them |
-| `Integration/LilyHostAdapter` | the bridge compiled inside the host target, and the composition point |
+| `Overlay/App/Sources/...` | the design's own source, byte for byte, at the paths it had |
+| `Integration/LilyHostAdapter` | the bridge and the one view that offers official screens a way in, compiled inside the host target |
 | `manifest/files.tsv` | what is extracted, and what is only named |
 | `scripts/` | extract, install, verify, sync and package |
 | `docs/` | architecture, integration points, coverage, verification, the file counts, the update guide |
@@ -53,10 +54,10 @@ LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --dry-run
 LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official
 ```
 
-The installer never removes a directory. Each of the design's files either replaces an official file at the same path
-or is added, and both lists — with the official hash of everything displaced — are written to
-`<host>/.lilydesign/install-report.json`. Two official files are edited, one line each: `RootView.swift` and
-`PageScreen.swift`. `docs/integration-points.md` says why.
+The installer never removes a directory and never replaces an official file. Each of the design's files is added under
+`App/Sources/LilyDesign`, with the design's own type names and file names, and only two official files are edited — at
+eight counted anchors, one line each — in `RootView.swift` and `TabRoot.swift`. The plan, with the hash of every file it
+wrote, goes to `<host>/.lilydesign/install-report.json`. `docs/integration-points.md` says why.
 
 ## Requirements
 

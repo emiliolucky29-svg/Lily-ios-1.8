@@ -48,18 +48,24 @@ try() { # <host name> <url printed, or empty>
     case $url in
         https://tmpfiles.org/*) url=${url/tmpfiles.org\//tmpfiles.org\/dl\/} ;;
     esac
-    # A browser's user agent, as some of these serve an HTML page to a bare curl.
-    if curl -sSL --max-time 1800 -A "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)" \
-         -o "$served" "$url" 2>/dev/null \
-       && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
-       && [[ $(shasum -a 256 "$served" | cut -d' ' -f1) == "$sha" ]]; then
-        echo "DOWNLOAD_${label}_STATUS=verified"
-        echo "DOWNLOAD_${label}_HOST=$host"
-        echo "DOWNLOAD_${label}_URL=$url"
-        echo "DOWNLOAD_${label}_SHA256=$sha"
-        echo "DOWNLOAD_${label}_BYTES=$size"
-        return 0
-    fi
+    # A browser's user agent, as some of these serve an HTML page to a bare curl. Tried more than once: a host
+    # that has only just been given the file, or a CDN in front of it, may answer 404 or an older copy for a
+    # moment, and a link printed before the file is really there is not a delivery.
+    local attempt
+    for attempt in 1 2 3 4; do
+        if curl -sSL --max-time 1800 -A "Mozilla/5.0 (iPhone; CPU iPhone OS 27_0 like Mac OS X)" \
+             -o "$served" "$url" 2>/dev/null \
+           && [[ $(wc -c < "$served" | tr -d ' ') == "$size" ]] \
+           && [[ $(shasum -a 256 "$served" | cut -d' ' -f1) == "$sha" ]]; then
+            echo "DOWNLOAD_${label}_STATUS=verified"
+            echo "DOWNLOAD_${label}_HOST=$host"
+            echo "DOWNLOAD_${label}_URL=$url"
+            echo "DOWNLOAD_${label}_SHA256=$sha"
+            echo "DOWNLOAD_${label}_BYTES=$size"
+            return 0
+        fi
+        (( attempt < 4 )) && sleep 8
+    done
     # Named, so a run says which host offered a file that was not the one uploaded, rather than only that none did.
     echo "publish-file: $host offered $url, and what came back was not the file" >&2
     return 1
