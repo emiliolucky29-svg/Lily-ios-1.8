@@ -297,6 +297,9 @@ def trim_repeated_extensions(relative, src, report):
             )
         for name in sorted(declared):
             report.append("%s.%s" % (owner, name))
+        # The block as a whole, so a reader — and the rename audit, which compares comments — knows it went,
+        # even when it declared no `let`, `var` or `func` of its own, as `extension Image { init(icon:) }` does.
+        report.append("%s.*" % owner)
         src = src[:start] + src[end:]
     # A file that ended with a removed block must not end with the blank line it left behind.
     src = src.rstrip(" \t\n") + "\n"

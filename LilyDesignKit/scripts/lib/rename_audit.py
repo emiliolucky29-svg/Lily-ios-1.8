@@ -104,7 +104,9 @@ def without_removed_blocks(src, removed):
                 continue
             body = out[match.start():end]
             members = re.findall(r"\b(?:let|var|func)\s+([A-Za-z_][A-Za-z0-9_]*)", body)
-            if members and all("%s.%s" % (type_name, member) in removed for member in members):
+            # The adaptation records the block itself as `Type.*` and each member it declared. A block with no
+            # members of its own — `extension Image { init(icon:) }` — is still a block it removed on purpose.
+            if "%s.*" % type_name in removed or (members and all("%s.%s" % (type_name, member) in removed for member in members)):
                 found = (match.start(), end)
                 break
         if not found:
