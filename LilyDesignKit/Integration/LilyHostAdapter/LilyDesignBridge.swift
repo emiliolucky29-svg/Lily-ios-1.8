@@ -25,6 +25,12 @@ extension AppModel {
     /// `DesignArtworkColours` — the checkpoint's type, unchanged but for its name — computed from the very image
     /// the host's colours come from.
     var designArtwork: DesignArtworkColours? { DesignArtworkStore.shared.colours }
+
+    /// Follows the playing artwork, keeping the design's colours for it. Called from a `.task(id:)` on the screen
+    /// that draws them, exactly as `followTheme` is called from RootView's.
+    func followDesignArtwork() async {
+        await DesignArtworkStore.shared.follow(player.current?.thumbnail)
+    }
 }
 
 /// Follows the playing artwork and keeps the design's colours for it.
@@ -139,7 +145,9 @@ struct DesignRouteScreen: View {
 // animations. What it hands back is `app.shareLyrics(_:run:)` — the host's method — so the card, the video, the
 // export and their errors are all still the host's.
 
-@Observable final class DesignLyricSharePickerState {
+@Observable
+@MainActor
+final class DesignLyricSharePickerState {
     static let shared = DesignLyricSharePickerState()
     var shown = false
 }
