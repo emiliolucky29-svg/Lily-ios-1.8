@@ -1,6 +1,6 @@
 {
   "kit": "LilyDesign",
-  "kitVersion": "0.3.0",
+  "kitVersion": "0.4.0",
   "designSource": {
     "commit": "0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0",
     "date": "2026-12-07T21:39:31+01:00",
@@ -13,15 +13,15 @@
     "tested": [
       {
         "commit": "36221093f07f",
-        "what": "the head of official main when the Linux checks last ran",
+        "what": "the head of official main when the checks last ran",
         "extract": "passed",
-        "adapt": "passed: 90 files adapted, 198 types prefixed, PageModel left to the host",
-        "install": "passed: 89 files added under App/Sources/LilyDesign, 2 official files edited through 8 counted anchors, 0 replaced",
+        "adapt": "passed: 89 files adapted, 198 types prefixed, PageModel.swift and ScaledFont.swift left to the host",
+        "install": "passed: 90 files added under App/Sources/LilyDesign (89 of the design's, 1 adapter), 2 official files edited through 8 counted anchors, 0 replaced",
         "verify": "passed: every added file, every anchor, the official Theme byte for byte, nothing deleted",
         "secondInstall": "passed: the tree is identical, nothing to do",
-        "installerTests": "passed: 44 checks, including 10 that must fail and leave the fixture untouched",
-        "hostApiAudit": "2 names the design calls that the host does not declare, both now covered by Integration/profiles.json",
-        "compile": "not run: the macOS job for this commit is queued on the runner",
+        "installerTests": "passed: 44 checks plus one for each problem a real build later found — the file-name collision behind the `.stringsdata` errors, and the `nonisolated` the theme removal left behind — every negative case failing and leaving the fixture untouched",
+        "hostApiAudit": "2 names the design calls that the host does not declare, both covered by Integration/profiles.json",
+        "compile": "NOT PASSED YET. The only real build (run 47924890575) reported 46 `Multiple commands produce …stringsdata` errors and nothing else; the prefixed file names that answer them have not been built yet.",
         "simulator": "not run",
         "device": "not run"
       },
@@ -47,27 +47,29 @@
     "note": "No third-party dependency and none added. The design uses SF Symbols and its own colour maths, so it carries no asset, string or font catalogue."
   },
   "howItIsIntegrated": {
-    "additive": "The design's files are added under App/Sources/LilyDesign, with the design's own type names (DesignTheme, DesignPageScreen, DesignNowPlayingScreen…). No official file is replaced and none is deleted.",
+    "additive": "The design's files are added under App/Sources/LilyDesign, with the design's own type names (DesignTheme, DesignPageScreen, DesignNowPlayingScreen…) and file names (DesignTheme.swift, DesignNowPlayingScreen.swift). No official file is replaced and none is deleted.",
+    "whyTheFileNames": "Swift writes one `.stringsdata` per source file, named after the file, and Xcode compiles them into one directory. Two files of the same base name in one target therefore fail with `Multiple commands produce '…/<name>.stringsdata'`, which is what stopped the first real build 46 times. The design's files keep the host's names (ArtworkView, Theme, NowPlayingScreen), so the file name is prefixed as well as the types — the same mechanical rename, applied to the file that holds them.",
     "composition": "Integration/composition.json: 8 anchors in App/Sources/Shell/RootView.swift and App/Sources/Shell/TabRoot.swift, each with the text it expects and how often.",
-    "profiles": "Integration/profiles.json: corrections for host changes the design cannot know, each with the text it replaces and why. Two at present, both recorded in the install report.",
-    "exclusions": "Integration/exclusions.json: design files the install must not write, with the reason. One at present, Pages/PageModel.swift.",
-    "notInstalled": "Two more are left out because every member they declare belongs to a type the host owns and still declares: Components/ScaledFont.swift and NowPlaying/LyricsPredictionState.swift."
+    "profiles": "Integration/profiles.json: corrections for host changes the design cannot know, each with the text it replaces and why. Seven at present, all recorded in the install report: two that make the design's player compile against the host's AppModel, one that dresses its sheet in the design's own palette, two that give the official lyric card and video a way in from our player, and one that inserts the adapter's DesignHostEntries into the design's Library lead.",
+    "exclusions": "Integration/exclusions.json: design files the install must not write, with the reason. Two at present. Components/ScaledFont.swift declares no type of its own — two methods on View and a private ViewModifier — so the rename has nothing to rename, and the host's own copy declares the same two methods with identical bodies: installing it would be an invalid redeclaration. Pages/PageModel.swift is the other: the host builds one PageModel per screen and the design's views read it, so the design's copy would redeclare three members the host already declares.",
+    "installedButNotObvious": "NowPlaying/LyricsPredictionState.swift IS installed, as App/Sources/LilyDesign/NowPlaying/DesignLyricsPredictionState.swift: the host has no type of that name, so the design's own is in the build and DesignLyricsPanel reads it. An earlier revision of this file listed it as left out, beside ScaledFont; that was wrong for this one and right for the other, and docs/file-inventory.json is the record that decides it."
   },
   "compatibility": {
     "views": "The design's views compile inside the host target and read AppModel directly, so they are compatible with exactly the host commit they compile against. There is no binary and no library-evolution claim.",
-    "package": "Sources/LilyDesignContracts and Sources/LilyDesign build and pass their own tests. They are not linked into the app in 0.3.0, and this kit does not claim they are."
+    "package": "Sources/LilyDesignContracts and Sources/LilyDesign build and pass their own tests. They are not linked into the app in 0.4.0, and this kit does not claim they are."
   },
   "artifacts": {
     "sourceZip": null,
     "sourceZipSha256": null,
     "ipa": null,
     "ipaSha256": null,
-    "note": "Neither exists for 0.3.0 yet: the macOS job that packs the ZIP, builds the app and packages the IPA is queued on the runner. The only real links are from run 47924890575, which carry the 0.2.0 kit."
+    "note": "No IPA exists for 0.4.0: nothing has compiled yet. The ZIPs that do exist belong to earlier commits and are named by the commit they were packed for, under lilydesign-files/<commit>/LilyDesignKit-source.zip, so a link never changes what it serves. 549,431 bytes / 901f3720… is the kit for 37c0633; 551,627 bytes / b875cd77… is the kit for a1d0089. They differ because the file names were prefixed between them; neither is the delivery of the current code.",
+    "immutability": "Each run publishes under a folder named after its own commit and adds to the branch instead of replacing it. Before this, the branch was force-pushed with one file, so every run overwrote the same address with different bytes, and two hashes circulated for what looked like one link."
   },
   "limitations": [
-    "No build has been read since the architecture changed to additive. The Linux checks prove the extraction, the adaptation, the install, the anchors and the verifier; they do not prove the design's views compile against the current host.",
+    "No build has been read since the file names were prefixed. The Linux checks prove the extraction, the adaptation, the install, the anchors and the verifier; they do not prove the design's views compile against the current host.",
     "The host has moved far past the design's base: AppModel gained folders, uploads, podcasts, release radar, lyric share and lyric video, and lost the audio diagnostics; nowPlayingPicker became nowPlayingSheet. The audit finds the names that vanished entirely; a renamed member that still appears elsewhere is left to the compiler.",
-    "The nine hostOnly capabilities (chapters, top bar, lyric video, lyric card, imports, replay, folders, release radar) are recorded as gaps, not closed. The design's own screens do not offer an entry to them yet; the official screens that hold them are still compiled and reachable from the host's own navigation.",
+    "Seven of the nine hostOnly capabilities are wired through Integration/LilyHostAdapter/LilyDesignHostEntries.swift and two profiles: replay, folders, library imports, release radar, playlist import, lyric card and lyric video. Chapters and the top bar are not: the top bar is deliberately replaced by the design's own handle and header, and chapters are what the official lyrics panel draws for an episode, which our panel does not. Sources/LilyDesign/Resources/feature-coverage.json says so per capability.",
     "No visual comparison exists: no simulator run, no capture, no frame timing."
   ]
 }

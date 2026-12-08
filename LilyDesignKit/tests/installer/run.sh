@@ -151,6 +151,35 @@ if [[ $failed -gt 0 ]]; then
     exit 1
 fi
 
+# The first real build's two errors were here: the theme file's repeated `extension RGB` and `extension Color`
+# blocks are removed, and the removal used to leave the `nonisolated` in front of each one behind, on a line of
+# its own, which the compiler reports as an expression at the top level. The removal is checked, not assumed.
+note "The theme file's repeated extensions are gone, and nothing of them is left behind"
+adapted_theme="$here/Adapted/App/Sources/Theme/Theme.swift"
+if [[ -f $adapted_theme ]]; then
+    ok "the adapted theme file is there"
+    for block in 'extension RGB' 'extension Color'; do
+        if grep -q "^\(nonisolated \)\{0,1\}$block" "$adapted_theme"; then
+            bad "$block is still in the adapted theme file"
+        else
+            ok "$block is gone"
+        fi
+    done
+    dangling=$(grep -nE '^[[:space:]]*(nonisolated|public|internal|package|private|fileprivate)[[:space:]]*$' "$adapted_theme" || true)
+    if [[ -z $dangling ]]; then
+        ok "no line holds a modifier on its own"
+    else
+        bad "these lines hold a modifier on its own: $(printf '%s ' $dangling)"
+    fi
+    last=$(tail -1 "$adapted_theme")
+    [[ $last == "}" ]] && ok "the file ends with a declaration's closing brace" \
+        || bad "the file ends with '$last'"
+    grep -q 'RGB.white\|\.mixed(with:' "$adapted_theme" && ok "the design still reads the host's RGB members" \
+        || bad "the design's RGB members are neither here nor obviously the host's"
+else
+    bad "Adapted/App/Sources/Theme/Theme.swift is missing"
+fi
+
 # ---------------------------------------------------------------- the cases
 
 note "A dry run writes nothing"
@@ -197,6 +226,19 @@ grep -q 'environment(\\\.designTheme' "$host/App/Sources/Shell/RootView.swift" &
 grep -q 'DesignLibraryScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "Library is the design's" || bad "the Library anchor did not apply"
 [[ $(git -C "$host" show HEAD:App/Sources/Theme/Theme.swift | shasum -a 256) == $(shasum -a 256 < "$host/App/Sources/Theme/Theme.swift") ]] \
     && ok "the official Theme is untouched" || bad "the official Theme changed"
+
+note "No installed file shares its name with another: one .stringsdata per file name"
+# Swift writes one `.stringsdata` per source file, named after the file, and Xcode compiles them into one
+# directory. Two source files of the same base name in one target therefore fail with "Multiple commands
+# produce '…/<name>.stringsdata'". That is what stopped the first real build, 46 times: the design's
+# `ArtworkView.swift` beside the host's. Every installed file is `Design…`-prefixed, so no base name can be
+# shared; this counts the names in the installed tree rather than trusting the mapping.
+unprefixed=$(cd "$host" && find App/Sources/LilyDesign -type f -name '*.swift' ! -name 'Design*' | sort)
+[[ -z $unprefixed ]] && ok "every installed file carries the design's file-name prefix" \
+    || bad "these installed files do not: $(printf '%s ' $unprefixed)"
+duplicates=$(cd "$host" && find App/Sources -type f -name '*.swift' -exec basename {} \; | sort | uniq -d)
+[[ -z $duplicates ]] && ok "no two source files share a base name" \
+    || bad "these base names are shared: $(printf '%s ' $duplicates)"
 
 note "A second install changes nothing"
 before=$(state "$host")

@@ -24,6 +24,38 @@
       "replace": "SheetContent(sheet: $0)",
       "count": 1,
       "why": "The body of that sheet, so it is the host's own content for whatever nowPlayingSheet holds, not a picker built for one Track. The design's appearance settings around it (its theme, colour scheme, tint and capped type size) are left exactly as they were."
+    },
+    {
+      "host": "default",
+      "file": "NowPlaying/NowPlayingScreen.swift",
+      "find": "app.theme",
+      "replace": "app.designTheme",
+      "count": 4,
+      "why": "The design's AppModel carried its own theme, so it read `app.theme` where it meant the design's palette: four lines that dress the sheet it presents. The host's `AppModel.theme` is the official Theme, a different type, so those four lines would not compile. `app.designTheme` is the adapter's, built from the same settings, artwork and appearance, so what the sheet is dressed in is what the design meant."
+    },
+    {
+      "host": "default",
+      "file": "NowPlaying/NowPlayingScreen.swift",
+      "find": ".onAppear { app.nowPlayingShown = true }",
+      "replace": ".sheet(item: Binding { app.lyricShare } set: { app.lyricShare = $0 }) {\n            LyricShareSheet(shared: $0).preferredColorScheme(app.designTheme.colorScheme).cappedTypeSize()\n        }\n        .onAppear { app.nowPlayingShown = true }",
+      "count": 1,
+      "why": "The host presents its lyric card and lyric video over its own player, from `app.lyricShare`; the design's player presents only its sheet. This is the host's own presentation, on the design's screen, so the official LyricShareSheet — and the video and image it makes — is reachable from our player without touching one line of the design's views. It is a second sheet beside the first: each `.sheet` in the chain is its own node, so both present."
+    },
+    {
+      "host": "default",
+      "file": "NowPlaying/PlayerMenu.swift",
+      "find": "        // The song's own pages.\n        Section {",
+      "replace": "        // The official lyric card and lyric video, from the words on screen.\n        if case .loaded(let lyrics) = app.player.lyrics, !lyrics.lines.isEmpty {\n            Section {\n                Button {\n                    Task { await app.shareLyrics(lyrics, run: 0...(lyrics.lines.count - 1)) }\n                } label: {\n                    Label(\"Share lyrics\", systemImage: \"square.and.arrow.up\")\n                }\n            }\n        }\n        // The song's own pages.\n        Section {",
+      "count": 1,
+      "why": "One row in the design's own menu, calling the host's own `shareLyrics(_:run:)` — the same method the official player calls — with the whole lyric as its run. The design's menu is where the design puts everything without a control of its own, and the row is the entry the official panel's selection bar would have been."
+    },
+    {
+      "host": "default",
+      "file": "Library/LibraryScreen.swift",
+      "find": "            }\n            DesignLibraryCard {\n                DesignLibraryRow(title: \"History\", route: .history)\n                DesignLibraryRow(title: \"Downloads\", route: .downloads)\n            }\n        }",
+      "replace": "            }\n            DesignLibraryCard {\n                DesignLibraryRow(title: \"History\", route: .history)\n                DesignLibraryRow(title: \"Downloads\", route: .downloads)\n            }\n            DesignHostEntries()\n        }",
+      "count": 1,
+      "why": "The one connection the five Library capabilities need: the adapter's `DesignHostEntries`, inserted after the design's own two cards, in the signed-in lead. It holds the account's folders as rows onto the host's FolderScreen, and three rows onto the host's Replay, Your files and Release Radar, plus the host's own import button. Each is the official implementation, reached by the host's own route; the design's rows and cards around them are the design's, unchanged."
     }
   ]
 }

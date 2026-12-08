@@ -29,3 +29,37 @@ extension Route {
     /// unchanged, in the adapter rather than in a second model.
     var listsAlbums: Bool { self == .library || self == .libraryAlbums }
 }
+
+// The official screens and controls the design's own pages do not draw, given a way in from the page nearest
+// to them. Every one of them is the host's own implementation, called through the host's own route or its own
+// view: nothing here reimplements a capability, and nothing here is a copy of one. The design's views are not
+// edited to reach them — `Integration/profiles.json` inserts this one view into the design's Library lead, and
+// that insertion is the whole of the connection.
+
+struct DesignHostEntries: View {
+    @Environment(AppModel.self) private var app
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: DesignLibraryMetrics.cardGap) {
+            // The account's folders, each opening the host's own FolderScreen.
+            if !app.folders.isEmpty {
+                DesignLibraryCard {
+                    ForEach(app.folders) { folder in
+                        DesignLibraryRow(title: folder.name, route: .folder(folder.id))
+                    }
+                }
+            }
+            // Replay draws the host's own ReplayScreen, which carries its history import with it; Your files is
+            // the host's file list and importer; Release Radar is its own screen. All three are routes the host
+            // already declares and already builds.
+            DesignLibraryCard {
+                DesignLibraryRow(title: String(localized: "Replay"), route: .replay)
+                DesignLibraryRow(title: String(localized: "Your files"), route: .yourFiles)
+                DesignLibraryRow(title: String(localized: "Release Radar"), route: .releaseRadar)
+            }
+            // The host's own import button: a CSV from Files, or a Spotify playlist.
+            ImportPlaylistButton()
+        }
+    }
+}
+

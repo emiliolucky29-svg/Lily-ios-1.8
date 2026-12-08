@@ -244,6 +244,19 @@ def trim_repeated_extensions(src, report):
         if found is None:
             continue
         start, end = found
+        # Back to the start of the header's line, so a leading `nonisolated ` goes with the block. Leaving it
+        # behind left a line holding the bare keyword, which the compiler reports as an expression at the top
+        # level — the two errors the first real build found, at the end of this file.
+        line_start = src.rfind("\n", 0, start) + 1
+        prefix = src[line_start:start].strip(" \t")
+        # Only modifiers may sit before `extension` on that line; anything else is not the header we meant.
+        if any(word not in ("nonisolated", "public", "internal", "package", "private", "fileprivate")
+               for word in prefix.split()):
+            raise SystemExit(
+                "adapt_overlay: %r is preceded by %r on its line, which this will not remove"
+                % (header, prefix)
+            )
+        start = line_start
         declared = members(src[start:end])
         extra = declared - allowed
         if extra:
@@ -255,6 +268,12 @@ def trim_repeated_extensions(src, report):
         for name in sorted(declared):
             report.append("%s.%s" % (owner, name))
         src = src[:start] + src[end:]
+    # A file that ended with a removed block must not end with the blank line it left behind.
+    src = src.rstrip(" \t\n") + "\n"
+    # And the removal is checked, not assumed: a header still here means the range above was wrong.
+    for header, _owner, _allowed in REPEATED_EXTENSIONS:
+        if block_at(src, header) is not None:
+            raise SystemExit("adapt_overlay: %r is still in the theme file after the removal" % header)
     return src
 
 

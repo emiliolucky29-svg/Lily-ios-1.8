@@ -16,8 +16,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: lily-design-kit-${{ github.ref }}
-  cancel-in-progress: true
+  # Keyed by the commit, and nothing cancelled. This job's ZIP is what the macOS delivery for the same commit
+  # installs, so a newer push must not take this run away: GitHub holds one pending run per group and drops an
+  # older pending one without a word, which cancelled the ZIP a waiting delivery was going to take by commit.
+  group: lily-design-kit-${{ github.sha }}
+  cancel-in-progress: false
 
 defaults:
   run:
@@ -181,12 +184,14 @@ jobs:
           PUBLISH_GIT_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
           PUBLISH_GIT_RAW: https://raw.githubusercontent.com/${{ github.repository }}
           PUBLISH_GIT_BRANCH: lilydesign-files
-          PUBLISH_GIT_PATH: LilyDesignKit-source.zip
         run: |
           set -euo pipefail
           # The hosts are tried in turn, and each candidate is downloaded again and compared before its link is
           # used: catbox refused this runner's address on 2026-12-07, which is why there is more than one.
-          bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/LilyDesignKit-source.zip" --label KIT \
+          # The path on the branch carries this commit, and the branch is added to rather than replaced, so a
+          # link a later run prints never changes the bytes an earlier link serves.
+          PUBLISH_GIT_PATH="$(git rev-parse --short=12 HEAD)/LilyDesignKit-source.zip" \
+            bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/LilyDesignKit-source.zip" --label KIT \
             2>&1 | tee "$RUNNER_TEMP/publish.log"
           status=$(sed -n 's/^DOWNLOAD_KIT_STATUS=//p' "$RUNNER_TEMP/publish.log")
           url=$(sed -n 's/^DOWNLOAD_KIT_URL=//p' "$RUNNER_TEMP/publish.log")
@@ -233,23 +238,21 @@ jobs:
           jq -n \
             --arg at "$at" --arg upstream "$UPSTREAM" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg kitCommit "$(git rev-parse HEAD)" \
             --arg url "${{ steps.publish.outputs.KIT_URL }}" \
             --arg sha "${{ steps.publish.outputs.KIT_SHA256 }}" \
             --arg bytes "${{ steps.publish.outputs.KIT_BYTES }}" \
             --argjson plan "$plan" --argjson inventory "$inventory" \
-            '{at: $at, run: $run, upstream: $upstream, kind: "provisional",
+            '{at: $at, run: $run, upstream: $upstream, kitCommit: $kitCommit, kind: "provisional",
               kit: {url: $url, sha256: $sha, bytes: ($bytes | tonumber?),
                     verifiedByDownload: ($url != ""), compiled: false},
               installPlan: $plan, inventory: $inventory}' > "$RUNNER_TEMP/record/provisional.json"
-          cd "$RUNNER_TEMP/record"
-          git init --quiet
-          git config user.name "Lily design kit"
-          git config user.email "noreply@github.com"
-          git add provisional.json
-          git commit --quiet -m "Provisional kit for ${UPSTREAM:0:12} at $at"
-          git push --quiet --force \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
-            HEAD:refs/heads/lilydesign-delivery
+          # Added to the branch, not pushed over it: a record an earlier run wrote stays where it is.
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/provisional.json" \
+              --branch lilydesign-delivery \
+              --message "Provisional kit for ${UPSTREAM:0:12} at $at"
           echo "recorded on the lilydesign-delivery branch"
 
       - name: Keep the plan, the report and the logs
@@ -369,15 +372,11 @@ jobs:
                 '{at: $at, run: $run, kind: "reuse", secondCommit: $second, sameKit: true,
                   plan: $plan, install: $install, verify: $verify, compiled: false}' \
             > "$RUNNER_TEMP/record/reuse.json"
-          cd "$RUNNER_TEMP/record"
-          git init --quiet
-          git config user.name "Lily design kit"
-          git config user.email "noreply@github.com"
-          git add reuse.json
-          git commit --quiet -m "Reuse on ${SECOND:0:12} at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
-          git push --quiet --force \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
-            HEAD:refs/heads/lilydesign-reuse
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/reuse.json" \
+              --branch lilydesign-reuse \
+              --message "Reuse on ${SECOND:0:12} at $(date -u +%Y-%m-%dT%H:%M:%SZ)"
 
       - name: Keep the second version's logs
         if: always()

@@ -1,7 +1,9 @@
 # Installs LilyDesignKit into a clean checkout of the official Lily, compiles it, and hands the results back as
 # download links.
 #
-# It runs on a push to an integration branch, because a workflow_dispatch cannot be started from here.
+# It runs on a push to an integration branch, because a workflow_dispatch cannot be started from here. Started by
+# hand with `commit` set, it delivers that commit instead, so a delivery can be repeated for a commit already
+# pushed. Concurrency is keyed by the commit: no push replaces a delivery that is waiting or building.
 #
 # It publishes nothing to GitHub: no release, no tag. The files it makes — the kit's ZIP, the unsigned IPA and the
 # reports — go to a temporary public host so they can be fetched without an account, and each is downloaded again and
@@ -16,21 +18,31 @@ name: Lily design delivery
 on:
   push:
     branches: ['integration/**']
+    # A push that only writes a document changes nothing the build could disagree with, so it starts no build.
+    paths-ignore:
+      - '**/*.md'
+      - 'docs/**'
   workflow_dispatch:
     inputs:
       upstream_ref:
         description: The official Lily commit, branch or tag to install into
         required: false
         default: main
+      commit:
+        description: The commit of this branch to deliver; empty for the branch tip
+        required: false
+        default: ''
 
 permissions:
   contents: read
 
 concurrency:
-  # One build at a time, and a new push waits rather than cancelling the one ahead of it. Cancelling is what kept
-  # this job from ever running: each push to the branch replaced the queued macOS job with a newer one, which then
-  # replaced itself again, so the queue was never reached.
-  group: lily-design-delivery
+  # Keyed by the commit, not by the branch. GitHub holds one pending run per group and drops an older pending
+  # one silently when a newer one arrives, so `cancel-in-progress: false` on its own still let a push replace a
+  # delivery that was waiting for the runner: run 34 was dropped that way when run 35 was created. With the
+  # commit in the group name, no run can replace another — each commit gets its own delivery, and one that is
+  # already building is never cancelled.
+  group: lily-design-delivery-${{ inputs.commit || github.sha }}
   cancel-in-progress: false
 
 defaults:
@@ -66,6 +78,9 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          # The commit this delivery is for: the pushed one, or the one named when the workflow was started by
+          # hand, so an older commit can be delivered again without a push.
+          ref: ${{ inputs.commit || github.sha }}
 
       - name: Record the commits this run is about, and clone the official checkout
         id: refs
@@ -179,14 +194,20 @@ jobs:
         id: kit_tests
         continue-on-error: true
         run: |
+          set -euo pipefail
           cd "$RUNNER_TEMP/unpacked/$(basename "$KIT")"
           # `swift test` builds for macOS, and the kit is an iOS package: the design's views use APIs that only
-          # exist there. Xcode makes a scheme for each of the package's products, so the tests run where the code
-          # is meant to run.
-          xcodebuild test -scheme LilyDesign -destination 'platform=iOS Simulator,name=iPhone 17' \
-            -derivedDataPath "$RUNNER_TEMP/KitDerivedData" 2>&1 | tee "$RUNNER_TEMP/kit-tests.log" \
-            || xcodebuild test -scheme LilyDesignContracts -destination 'platform=iOS Simulator,name=iPhone 17' \
-                 -derivedDataPath "$RUNNER_TEMP/KitDerivedData" 2>&1 | tee -a "$RUNNER_TEMP/kit-tests.log"
+          # exist there. Xcode makes a scheme for each product and one for the package itself, named
+          # `<package>-Package`, which is the one that carries the test targets — the per-product schemes do not,
+          # which is why naming them answered "is not currently configured for the test action". The scheme is
+          # read from the package rather than assumed.
+          schemes=$(xcodebuild -list 2>/dev/null | sed -n '/Schemes:/,$p' | tail -n +2 | tr -d ' \t')
+          printf 'schemes: %s\n' "$(printf '%s' "$schemes" | tr '\n' ' ')"
+          scheme=$(printf '%s\n' "$schemes" | grep -e '-Package$' | head -1 || true)
+          [[ -n ${scheme:-} ]] || { echo '::error::the package has no -Package scheme to run its tests with'; exit 1; }
+          echo "testing with scheme $scheme"
+          xcodebuild test -scheme "$scheme" -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath "$RUNNER_TEMP/KitDerivedData" 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
 
       - name: The official app's tests
         id: host_tests
@@ -297,10 +318,11 @@ jobs:
           PUBLISH_GIT_BRANCH: lilydesign-files
         run: |
           set -euo pipefail
-          # The same publisher the Linux job uses: each host in turn, and every candidate downloaded again and
-          # compared before its link is printed.
+          # Each run writes a folder of its own, named after the commit it delivered, and the branch is added to
+          # rather than replaced, so a link this run prints keeps serving this run's bytes when a later run is made.
+          stamp=$(git rev-parse --short=12 HEAD)
           publish() { # <file> <label> <name on the branch>
-            PUBLISH_GIT_PATH=$3 bash "$KIT/scripts/publish-file.sh" --file "$1" --label "$2"
+            PUBLISH_GIT_PATH="$stamp/$3" bash "$KIT/scripts/publish-file.sh" --file "$1" --label "$2"
           }
           {
             publish "$RUNNER_TEMP/LilyDesignKit-source.zip" KIT LilyDesignKit-source.zip
@@ -363,21 +385,53 @@ jobs:
           jq -n \
             --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$at" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+            --arg kit "$(git rev-parse HEAD)" \
             --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
             --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" \
             --arg ipa "${IPA:-not run}" --arg gate "${GATE:-not run}" \
             --argjson downloads "$downloads" --argjson errors "$errors" \
-            '{at: $at, run: $run, designSource: $design, upstream: $upstream,
+            '{at: $at, run: $run, kitCommit: $kit, designSource: $design, upstream: $upstream,
               outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint,
                          ipa: $ipa, zipGate: $gate},
               downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
-          cd "$RUNNER_TEMP/record"
-          git init --quiet
-          git config user.name "Lily design delivery"
-          git config user.email "noreply@github.com"
-          git add links.json
-          git commit --quiet -m "Delivery for ${UPSTREAM:0:12} at $at"
-          git push --quiet --force \
-            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
-            HEAD:refs/heads/lilydesign-delivery
-          echo "recorded on the lilydesign-delivery branch"
+          # Named after the commit, and added to the branch rather than replacing it: the record of a delivery
+          # stays readable when a later delivery is made, and its address says which commit it is about.
+          sha=$(git rev-parse HEAD)
+          cp "$RUNNER_TEMP/record/links.json" "$RUNNER_TEMP/record/links-${sha:0:12}.json"
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/links-${sha:0:12}.json" \
+              --branch lilydesign-deliveries \
+              --message "Delivery for ${sha:0:12} at $at"
+          # And the newest one where it has always been, for a reader who wants only the latest.
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/links.json" \
+              --branch lilydesign-delivery \
+              --message "Delivery for ${sha:0:12} at $at"
+          echo "recorded on the lilydesign-delivery and lilydesign-deliveries branches"
+
+
+      # Every step above that can fail is continue-on-error, so the files are published and the record written
+      # either way. That also meant a job whose build had failed read as a green tick: the run for a1d0089 said
+      # success with two compiler errors in it. This is the step that decides the job's own colour, from the
+      # outcomes of the steps that must pass, so a red build can never be read as a green one.
+      - name: The result, as the job's own status
+        if: always()
+        env:
+          BUILD: ${{ steps.build.outcome }}
+          IPA: ${{ steps.ipa.outcome }}
+          GATE: ${{ steps.zip_gate.outcome }}
+          KIT_TESTS: ${{ steps.kit_tests.outcome }}
+        run: |
+          set -euo pipefail
+          failed=()
+          [[ ${BUILD:-skipped} == success ]] || failed+=("the app did not build")
+          [[ ${IPA:-skipped} == success ]] || failed+=("no unsigned IPA was packaged")
+          [[ ${GATE:-skipped} == success ]] || failed+=("the ZIP did not install and build in a second clean checkout")
+          [[ ${KIT_TESTS:-skipped} == success ]] || failed+=("the kit's own tests did not pass")
+          if (( ${#failed[@]} )); then
+            for line in "${failed[@]}"; do echo "::error::$line"; done
+            exit 1
+          fi
+          echo 'Build, IPA, the ZIP gate and the kit tests all passed.' | tee -a "$GITHUB_STEP_SUMMARY"

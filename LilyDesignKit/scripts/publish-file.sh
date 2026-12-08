@@ -9,7 +9,10 @@
 #   DOWNLOAD_<LABEL>_URL=…
 #   DOWNLOAD_<LABEL>_SHA256=…
 #   DOWNLOAD_<LABEL>_BYTES=…
-#   DOWNLOAD_<LABEL>_HOST=catbox | litterbox | tmpfiles | 0x0
+#   DOWNLOAD_<LABEL>_HOST=catbox | litterbox | tmpfiles | 0x0 | git
+#
+# With PUBLISH_GIT_* set, the last host is a branch of the kit's own repository, which is added to rather than
+# replaced, so the link a run prints keeps serving the file that run made.
 #
 # The hosts are tried in turn, because one refusing a runner's address says nothing about the others. A link
 # nobody has fetched is not a delivery, so each candidate is downloaded again and its SHA-256 compared before
@@ -89,27 +92,49 @@ except Exception:
     pass' 2>/dev/null || true)
 [[ -n $url ]] && try tmpfiles "$url" && exit 0
 
-# The repository itself, as the last resort: a branch of its own, whose file raw.githubusercontent.com serves to
+# The repository itself, as the last resort: a branch of its own, whose files raw.githubusercontent.com serves to
 # anyone, with no account and no sign-in. Only the kit's own files go there — never a credential, a cookie or
-# anything about an account — and the branch is force-pushed, so it holds one delivery at a time.
+# anything about an account. Each delivery writes a path of its own, under a folder named after its commit, and the
+# branch is added to rather than replaced: a link printed by an earlier run goes on serving that run's file, which
+# is the whole point of a link. (It used to be force-pushed with one file in it, so each publish took the last
+# one away and every run rewrote the same path with different bytes.)
 if [[ -n ${PUBLISH_GIT_REMOTE:-} && -n ${PUBLISH_GIT_RAW:-} && -n ${PUBLISH_GIT_BRANCH:-} ]]; then
     scratch=$(mktemp -d)
-    name=$(basename "$file")
-    mkdir -p "$scratch/$(dirname "${PUBLISH_GIT_PATH:-$name}")"
-    cp "$file" "$scratch/${PUBLISH_GIT_PATH:-$name}"
+    target=${PUBLISH_GIT_PATH:-$(basename "$file")}
+    published=no
     if ( cd "$scratch" \
          && git init --quiet \
          && git config user.name "Lily design kit" \
          && git config user.email "noreply@github.com" \
-         && git add -A \
-         && git commit --quiet -m "The kit, for $label" \
-         && git push --quiet --force "$PUBLISH_GIT_REMOTE" "HEAD:refs/heads/$PUBLISH_GIT_BRANCH" ); then
-        url="$PUBLISH_GIT_RAW/$PUBLISH_GIT_BRANCH/${PUBLISH_GIT_PATH:-$name}"
+         && git remote add origin "$PUBLISH_GIT_REMOTE" ); then
+        for attempt in 1 2 3 4 5; do
+            (
+                cd "$scratch" || exit 1
+                # Whatever the branch holds now, plus this file. A rejected push means another run got there
+                # first, so the branch is fetched again and the file added to the newer one.
+                if git fetch --quiet --depth 1 origin "refs/heads/$PUBLISH_GIT_BRANCH" 2>/dev/null; then
+                    git checkout --quiet -B "$PUBLISH_GIT_BRANCH" FETCH_HEAD
+                else
+                    git checkout --quiet "$PUBLISH_GIT_BRANCH" 2>/dev/null \
+                        || git checkout --quiet --orphan "$PUBLISH_GIT_BRANCH"
+                fi
+                mkdir -p "$(dirname "$target")"
+                cp "$file" "$target"
+                git add -A
+                git commit --quiet --allow-empty -m "The $label at $target"
+                git push --quiet origin "HEAD:refs/heads/$PUBLISH_GIT_BRANCH"
+            ) && { published=yes; break; }
+            sleep 4
+        done
+    fi
+    if [[ $published == yes ]]; then
+        url="$PUBLISH_GIT_RAW/$PUBLISH_GIT_BRANCH/$target"
         rm -rf "$scratch"
         try git "$url" && exit 0
+    else
+        rm -rf "$scratch"
+        echo "publish-file: the repository branch could not take it" >&2
     fi
-    rm -rf "$scratch"
-    echo "publish-file: the repository branch could not take it" >&2
 fi
 
 echo "DOWNLOAD_${label}_STATUS=upload-failed"
