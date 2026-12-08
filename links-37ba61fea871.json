@@ -1,0 +1,85 @@
+{
+  "at": "2026-12-08T16:52:13Z",
+  "run": "https://github.com/emiliolucky29-svg/Lily-ios-1.8/actions/runs/48109091940",
+  "kind": "ipa",
+  "kitCommit": "37ba61fea871b5ee524a32b3a4e985ed1cb22b63",
+  "designSource": "0d9bbf8ea12f2bb9073cf469ad1b135b075ce7b0",
+  "upstream": "36221093f07f0f1d97b1bba52baf3bfa2191c268",
+  "officialVersion": "1.0.8",
+  "toolchain": {
+    "xcode": "Xcode 27.2 Build version 27B52",
+    "iphoneosSDK": "27.2",
+    "runner": "xcode-27"
+  },
+  "kit": {
+    "sha256": "bd454eb2b18aaa42d48e3c4982a626ee3f2eb5c862e7d996ad04d38a074523c1",
+    "bytes": 581977
+  },
+  "ipa": {
+    "name": "Lily-1.0.8-Custom-Unsigned.ipa",
+    "sha256": "unknown",
+    "bytes": 0,
+    "version": "unknown",
+    "designInBinary": false,
+    "designTypesInBinary": 0,
+    "designObjectsCompiled": 0
+  },
+  "outcomes": {
+    "build": "failed",
+    "ipa": "not run"
+  },
+  "downloads": {
+    "KIT": {
+      "url": "https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/37ba61fea871/LilyDesignKit-source.zip",
+      "sha256": "",
+      "status": ""
+    }
+  },
+  "compilerErrors": [
+    "     |                                            `- error: cannot convert value of type 'LyricsTranslation' to expected argument type 'Bool'",
+    "     |                            `- error: value of type 'Settings' has no member 'lyricsDiagnostics'",
+    "    |                                                                        `- error: cannot convert value of type 'Int' to expected argument type 'IndexSet'",
+    "    |                                                                   `- error: cannot convert value of type 'String' to expected argument type '[String]'",
+    "    |                                                      `- error: incorrect argument labels in call (have 'entryID:to:', expected 'fromOffsets:toOffset:')",
+    "    |                                                    `- error: value of type 'PlayerController' has no member 'removeQueue'",
+    "    |                                              `- error: value of type 'Queue<Track>.Entry' has no member 'isAutoplay'",
+    "    |                                          `- error: 'isShelves' is inaccessible due to 'fileprivate' protection level",
+    "    |                                      `- error: argument passed to call that takes no arguments",
+    "    |                                     `- error: 'isShelves' is inaccessible due to 'fileprivate' protection level",
+    "    |                                 |                    |                    `- warning: 'where' only applies to the second pattern match in this 'case'",
+    "    |                                `- error: value of type 'PlayerController' has no member 'clearQueue'",
+    "    |                               `- error: 'addToPlaylist' is inaccessible due to 'internal' protection level",
+    "    |                             `- error: value of type 'PlayerController' has no member 'removeQueue'",
+    "    |                            `- error: value of type 'PlayerController' has no member 'setShuffle'",
+    "    |                          `- error: argument passed to call that takes no arguments",
+    "    |                          `- warning: immutable value 'busy' was never used; consider replacing with '_' or removing it [#NoUsage]",
+    "    |                         `- error: cannot find 'SearchResults' in scope",
+    "    |                 `- error: cannot find 'Chevron' in scope",
+    "    |           `- warning: 'catch' block is unreachable because no errors are thrown in 'do' block",
+    "   |                                                                                                                 `- error: type 'ArtworkPalette' has no member 'atmosphere'",
+    "   |             |- error: switch must be exhaustive",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Components/DesignSkeleton.swift:138:38: error: argument passed to call that takes no arguments",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Library/DesignLibraryScreen.swift:146:17: error: cannot find 'Chevron' in scope",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Library/DesignPlaylistPickerSheet.swift:107:67: error: cannot convert value of type 'String' to expected argument type '[String]'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Library/DesignPlaylistPickerSheet.swift:108:11: warning: 'catch' block is unreachable because no errors are thrown in 'do' block",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Library/DesignPlaylistPickerSheet.swift:123:31: error: 'addToPlaylist' is inaccessible due to 'internal' protection level",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/LilyDesignBridge.swift:94:26: warning: immutable value 'busy' was never used; consider replacing with '_' or removing it [#NoUsage]",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/LilyDesignBridge.swift:94:75: warning: 'where' only applies to the second pattern match in this 'case'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/DesignLyricsPanel.swift:243:44: error: cannot convert value of type 'LyricsTranslation' to expected argument type 'Bool'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/DesignLyricsPanel.swift:606:28: error: value of type 'Settings' has no member 'lyricsDiagnostics'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueuePanel.swift:109:28: error: value of type 'PlayerController' has no member 'setShuffle'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueuePanel.swift:200:32: error: value of type 'PlayerController' has no member 'clearQueue'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueuePanel.swift:48:46: error: value of type 'Queue<Track>.Entry' has no member 'isAutoplay'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueueTrackRows.swift:47:52: error: value of type 'PlayerController' has no member 'removeQueue'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueueTrackRows.swift:63:54: error: incorrect argument labels in call (have 'entryID:to:', expected 'fromOffsets:toOffset:')",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueueTrackRows.swift:63:72: error: cannot convert value of type 'Int' to expected argument type 'IndexSet'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/NowPlaying/Queue/DesignQueueTrackRows.swift:88:29: error: value of type 'PlayerController' has no member 'removeQueue'",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Pages/DesignPageContent.swift:187:37: error: 'isShelves' is inaccessible due to 'fileprivate' protection level",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Pages/DesignPageContent.swift:204:42: error: 'isShelves' is inaccessible due to 'fileprivate' protection level",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Pages/DesignPageContent.swift:328:26: error: argument passed to call that takes no arguments",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Pages/DesignPageScreen.swift:91:25: error: cannot find 'SearchResults' in scope",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Pages/DesignSectionRows.swift:26:13: error: switch must be exhaustive",
+    "/Users/runner/work/Lily-ios-1.8/Lily-ios-1.8/App/Sources/LilyDesign/Theme/DesignArtworkColours.swift:16:113: error: type 'ArtworkPalette' has no member 'atmosphere'",
+    "error: the following command failed with exit code 1 but produced no further output"
+  ]
+}
