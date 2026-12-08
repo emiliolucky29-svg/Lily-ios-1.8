@@ -63,3 +63,140 @@ struct DesignHostEntries: View {
     }
 }
 
+// Every route the tab stack pushes, decided by the route and not by the file it lands in. The design draws the
+// screens it was drawn for — the player's pages, albums, singles and EPs, playlists, artists, Library and its
+// lists, Home, Explore, Search and History — and every other route keeps the host's own screen, exactly as the
+// host's `TabRoot` would have built it. An official version that adds a route therefore keeps its own
+// presentation unless somebody adds it here on purpose, which is the opposite of falling into a design page by
+// being unknown.
+
+struct DesignRouteScreen: View {
+    let route: Route
+
+    var body: some View {
+        switch route {
+        case .home, .explore, .library, .history, .search,
+             .album, .playlist, .artist,
+             .libraryPlaylists, .libraryAlbums, .libraryArtists, .librarySongs:
+            DesignPageScreen(route: route)
+        default:
+            PageScreen(route: route)
+        }
+    }
+}
+
+// The host's own lyric sharing, given the selection its panel offers. The host's sheet is opened from its panel by
+// picking a line, tapping the lines after it up to five, and pressing Share; that panel is the design's, so this is
+// the same flow over the same lines, in a sheet of our own that draws none of the phrases and touches none of the
+// animations. What it hands back is `app.shareLyrics(_:run:)` — the host's method — so the card, the video, the
+// export and their errors are all still the host's.
+
+@Observable final class DesignLyricSharePickerState {
+    static let shared = DesignLyricSharePickerState()
+    var shown = false
+}
+
+struct DesignLyricSharePicker: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.designTheme) private var theme
+    @Environment(\.dismiss) private var dismiss
+
+    @State private var start: Int?
+    @State private var end: Int?
+
+    /// The host's own limit on a shared run, as its panel says: "Pick up to five lines".
+    private static let limit = 5
+
+    var body: some View {
+        NavigationStack {
+            Group {
+                if case .loaded(let lyrics) = app.player.lyrics, !lyrics.lines.isEmpty {
+                    lines(lyrics)
+                } else {
+                    Text("This song has no lines to share.")
+                        .scaledFont(15)
+                        .foregroundStyle(theme.textSecondary)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                }
+            }
+            .background(theme.panel)
+            .navigationTitle("Share lyrics")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .cancellationAction) {
+                    Button("Cancel") { dismiss() }
+                }
+                ToolbarItem(placement: .confirmationAction) {
+                    Button("Share") { share() }
+                        .disabled(start == nil)
+                }
+            }
+        }
+        .tint(theme.accent)
+        .preferredColorScheme(theme.colorScheme)
+        .cappedTypeSize()
+    }
+
+    private func lines(_ lyrics: Lyrics) -> some View {
+        ScrollView {
+            LazyVStack(alignment: .leading, spacing: 2) {
+                ForEach(lyrics.lines.indices, id: \.self) { index in
+                    let line = lyrics.lines[index]
+                    if !line.isEmpty {
+                        Button { pick(index) } label: {
+                            Text(line)
+                                .scaledFont(17)
+                                .foregroundStyle(chosen(index) ? theme.onColour : theme.text)
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                                .padding(.horizontal, 12)
+                                .padding(.vertical, 8)
+                                .background {
+                                    if chosen(index) {
+                                        RoundedRectangle(cornerRadius: 10, style: .continuous).fill(theme.accent)
+                                    }
+                                }
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityAddTraits(chosen(index) ? .isSelected : [])
+                    }
+                }
+            }
+            .padding(.horizontal, 12)
+            .padding(.vertical, 8)
+        }
+    }
+
+    /// The first tap starts the run; each tap after it moves the end, and past the limit the run starts again
+    /// from the line just tapped, which is what the host's own picking does.
+    private func pick(_ index: Int) {
+        guard let start else {
+            self.start = index
+            end = index
+            return
+        }
+        let low = min(start, index)
+        let high = max(start, index)
+        if high - low + 1 > Self.limit {
+            self.start = index
+            end = index
+            return
+        }
+        self.start = low
+        end = high
+    }
+
+    private func chosen(_ index: Int) -> Bool {
+        guard let start, let end else { return false }
+        return index >= min(start, end) && index <= max(start, end)
+    }
+
+    private func share() {
+        guard case .loaded(let lyrics) = app.player.lyrics, let start, let end else { return }
+        let run = min(start, end)...max(start, end)
+        dismiss()
+        // After this sheet is on its way out, so the host's own sheet has somewhere to open.
+        Task { await app.shareLyrics(lyrics, run: run) }
+    }
+}
+
+

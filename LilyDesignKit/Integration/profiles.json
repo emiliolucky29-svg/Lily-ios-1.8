@@ -1,61 +1,95 @@
 {
-  "note": "Version-specific edits to the design's adapted files, for host changes the design's source cannot know about. Each names the exact text it replaces, how many times, and why. They are applied to Adapted/ on the way into the host, never to Overlay/, and every one that applies is recorded in the install plan and report. A profile keyed by a host commit applies only to that commit; `default` applies to every host.",
+  "note": "Version-specific edits to the design's adapted files, for host changes the design's source cannot know about, and for the connections that give the host's own capabilities a way in from the design's screens. Each names the exact text it replaces, how many times, and why, and each is applied to Adapted/ on the way into the host, never to Overlay/. A profile keyed by a host commit applies only to that commit; `default` applies to every host. A profile that matches a different number of times stops the install instead of editing the wrong place.",
   "profiles": [
     {
       "host": "default",
+      "id": "moving-cover-without-diagnostics",
       "file": "NowPlaying/MotionArtworkView.swift",
       "find": "presentationActive && app.player.isPlaying && scenePhase == .active && !app.diagnostics.probe.pausesArtwork",
       "replace": "presentationActive && app.player.isPlaying && scenePhase == .active",
       "count": 1,
-      "why": "The design stopped the moving cover while the audio diagnostics played a route beside it, so a second AVPlayer never decoded next to the one being measured. The host has since removed the audio diagnostics altogether (App/Sources/Settings/AudioDiagnostic* is gone), so there is no such route and the condition was always true. Dropping it changes nothing that can happen on this host; the rest of the expression, which decides whether the cover plays, is the design's own."
+      "why": "The design stopped the moving cover while the audio diagnostics played a route beside it, so a second AVPlayer never decoded next to the one being measured. The host has since removed the audio diagnostics altogether, so there is no such route and the condition was always true. Dropping it changes nothing that can happen on this host; the rest of the expression, which decides whether the cover plays, is the design's own — one player, on the same three conditions.",
+      "test": "the build compiles it; the condition is the design's own minus a term that is constant true on this host"
     },
     {
       "host": "default",
+      "id": "now-playing-sheet",
       "file": "NowPlaying/NowPlayingScreen.swift",
       "find": ".sheet(item: Binding { app.nowPlayingPicker } set: { app.nowPlayingPicker = $0 }) {",
       "replace": ".sheet(item: Binding { app.nowPlayingSheet } set: { app.nowPlayingSheet = $0 }) {",
       "count": 1,
-      "why": "The design opened its own playlist picker from Now Playing through AppModel.nowPlayingPicker. The host replaced that with nowPlayingSheet, one AppSheet shared by the picker, credits, versions, folders, imports and the rest, presented by RootView's own SheetContent. Pointing the design's binding at it keeps the sheet the design drew and gives every official sheet that opens from Now Playing a way to, which the design's own single-purpose picker could not."
+      "why": "The design opened its own playlist picker from Now Playing through AppModel.nowPlayingPicker. The host replaced that with nowPlayingSheet, one AppSheet shared by the picker, credits, versions, folders, imports and the rest. Pointing the design's binding at it keeps the sheet the design drew and gives every official sheet that opens from Now Playing a way to.",
+      "test": "the installer applies it once; the build compiles the binding"
     },
     {
       "host": "default",
+      "id": "now-playing-sheet-content",
       "file": "NowPlaying/NowPlayingScreen.swift",
       "find": "DesignPlaylistPickerSheet(track: $0)",
       "replace": "SheetContent(sheet: $0)",
       "count": 1,
-      "why": "The body of that sheet, so it is the host's own content for whatever nowPlayingSheet holds, not a picker built for one Track. The design's appearance settings around it (its theme, colour scheme, tint and capped type size) are left exactly as they were."
+      "why": "The body of that sheet, so it is the host's own content for whatever nowPlayingSheet holds, not a picker built for one Track. The design's appearance settings around it are left exactly as they were.",
+      "test": "the installer applies it once; the build compiles it"
     },
     {
       "host": "default",
+      "id": "sheet-dressed-in-the-designs-theme",
       "file": "NowPlaying/NowPlayingScreen.swift",
       "find": "app.theme",
       "replace": "app.designTheme",
       "count": 4,
-      "why": "The design's AppModel carried its own theme, so it read `app.theme` where it meant the design's palette: four lines that dress the sheet it presents. The host's `AppModel.theme` is the official Theme, a different type, so those four lines would not compile. `app.designTheme` is the adapter's, built from the same settings, artwork and appearance, so what the sheet is dressed in is what the design meant."
+      "why": "The design's AppModel carried its own theme, so it read `app.theme` where it meant the design's palette: four lines that dress the sheet it presents. The host's AppModel.theme is the official Theme, a different type. app.designTheme is the adapter's, built from the same settings, artwork and appearance, so the sheet is dressed in what the design meant.",
+      "test": "the installer applies it exactly four times; the build compiles the four lines"
     },
     {
       "host": "default",
+      "id": "the-host-owns-the-sheets-over-the-player",
       "file": "NowPlaying/NowPlayingScreen.swift",
       "find": ".onAppear { app.nowPlayingShown = true }",
-      "replace": ".sheet(item: Binding { app.lyricShare } set: { app.lyricShare = $0 }) {\n            LyricShareSheet(shared: $0).preferredColorScheme(app.designTheme.colorScheme).cappedTypeSize()\n        }\n        .onAppear { app.nowPlayingShown = true }",
+      "replace": ".sheet(item: Binding { app.lyricShare } set: { app.lyricShare = $0 }) {\n            LyricShareSheet(shared: $0).preferredColorScheme(app.designTheme.colorScheme).cappedTypeSize()\n        }\n        .sheet(isPresented: Binding { DesignLyricSharePickerState.shared.shown } set: { DesignLyricSharePickerState.shared.shown = $0 }) {\n            DesignLyricSharePicker()\n        }\n        .onAppear { app.nowPlayingShown = true }",
       "count": 1,
-      "why": "The host presents its lyric card and lyric video over its own player, from `app.lyricShare`; the design's player presents only its sheet. This is the host's own presentation, on the design's screen, so the official LyricShareSheet — and the video and image it makes — is reachable from our player without touching one line of the design's views. It is a second sheet beside the first: each `.sheet` in the chain is its own node, so both present."
+      "why": "The host presents its lyric card and lyric video over its own player, from app.lyricShare; the design's player presents only the sheet it had. This is the host's own presentation and the host's own sheet, on the design's screen, plus the sheet in which a run of lines is chosen — the flow the host's own lyrics panel offers. Each `.sheet` in the chain is its own node, so the three present independently: the player's own sheet, the lyric share, and the picker.",
+      "test": "the build compiles the modifiers; the sheets are distinct nodes in the chain, not three on one view"
     },
     {
       "host": "default",
+      "id": "the-hosts-menu-items-in-the-designs-menu",
       "file": "NowPlaying/PlayerMenu.swift",
       "find": "        // The song's own pages.\n        Section {",
-      "replace": "        // The official lyric card and lyric video, from the words on screen.\n        if case .loaded(let lyrics) = app.player.lyrics, !lyrics.lines.isEmpty {\n            Section {\n                Button {\n                    Task { await app.shareLyrics(lyrics, run: 0...(lyrics.lines.count - 1)) }\n                } label: {\n                    Label(\"Share lyrics\", systemImage: \"square.and.arrow.up\")\n                }\n            }\n        }\n        // The song's own pages.\n        Section {",
+      "replace": "        // The host's own lyric sharing, over our words: pick the run, and the host builds the card or the video.\n        if case .loaded(let lyrics) = app.player.lyrics, !lyrics.lines.isEmpty {\n            Section {\n                Button { DesignLyricSharePickerState.shared.shown = true } label: {\n                    Label(\"Share lyrics\", systemImage: \"square.and.arrow.up\")\n                }\n            }\n        }\n        // What the host's own top bar offers and the design's menu did not, in the menu the design already has.\n        Section {\n            Button { app.copyLink(track.link) } label: {\n                Label(\"Copy link\", systemImage: \"link\")\n            }\n            BestPartButton(inMenu: true)\n            SongInfoItems(track: track)\n            BlockSongItem(track: track)\n            if track.isEpisode {\n                ListenedItem(episode: track)\n                if track.showId != nil {\n                    let player = app.player\n                    Picker(\"Speed for this podcast\", selection: Binding(get: { player.showSpeed }, set: { player.setShowSpeed($0) })) {\n                        Text(\"As in Settings\").tag(Double?.none)\n                        ForEach(Settings.speeds, id: \\.self) { Text(verbatim: $0.formatted() + \"×\").tag(Double?.some($0)) }\n                    }\n                    .pickerStyle(.menu)\n                }\n            }\n        }\n        // The song's own pages.\n        Section {",
       "count": 1,
-      "why": "One row in the design's own menu, calling the host's own `shareLyrics(_:run:)` — the same method the official player calls — with the whole lyric as its run. The design's menu is where the design puts everything without a control of its own, and the row is the entry the official panel's selection bar would have been."
+      "why": "Two things at once, both of them the host's own. The share row opens the picker above, which hands a run of lines to app.shareLyrics — the method the host's own panel calls. The second section is every capability the host's NowPlayingTopBar menu offers that the design's menu did not: copying the link, Best part, the song's information, blocking the song, and for an episode, whether it has been listened to and the per-podcast speed. The design's top bar is its own handle and header by design; these are its capabilities, which must not be lost with its appearance. Everything the design's menu already had is untouched, above and below.",
+      "test": "the build compiles every row against the host's own types; each names a host API read from its file at the pinned commit"
     },
     {
       "host": "default",
-      "file": "Library/LibraryScreen.swift",
-      "find": "            }\n            DesignLibraryCard {\n                DesignLibraryRow(title: \"History\", route: .history)\n                DesignLibraryRow(title: \"Downloads\", route: .downloads)\n            }\n        }",
-      "replace": "            }\n            DesignLibraryCard {\n                DesignLibraryRow(title: \"History\", route: .history)\n                DesignLibraryRow(title: \"Downloads\", route: .downloads)\n            }\n            DesignHostEntries()\n        }",
+      "id": "chapters-for-an-episode",
+      "file": "NowPlaying/LyricsPanel.swift",
+      "find": "        Group {\n            switch player.lyrics {",
+      "replace": "        Group {\n            // An episode has no lyrics: the host's own chapters, drawn by the host's own panel, and the design's\n            // lines below are left exactly as they are for every song that has them.\n            if player.current?.isEpisode == true {\n                ChaptersPanel(close: close)\n            } else {\n            switch player.lyrics {",
       "count": 1,
-      "why": "The one connection the five Library capabilities need: the adapter's `DesignHostEntries`, inserted after the design's own two cards, in the signed-in lead. It holds the account's folders as rows onto the host's FolderScreen, and three rows onto the host's Replay, Your files and Release Radar, plus the host's own import button. Each is the official implementation, reached by the host's own route; the design's rows and cards around them are the design's, unchanged."
+      "why": "The host's own player draws ChaptersPanel in place of lyrics when the track is an episode — the condition is `player.current?.isEpisode == true`, read from the host's LyricsPanel at the pinned commit, where an episode never has lyrics. This is that condition and that panel, in the design's panel; no lyric view, animation, clock or constant is touched, because the else branch is the design's body unchanged.",
+      "test": "the installer applies both halves of the change; the build compiles the branch"
+    },
+    {
+      "host": "default",
+      "id": "chapters-for-an-episode-closes",
+      "file": "NowPlaying/LyricsPanel.swift",
+      "find": "            }\n        }\n        .id(player.current?.id)",
+      "replace": "            }\n            }\n        }\n        .id(player.current?.id)",
+      "count": 1,
+      "why": "The closing brace of the else above, so the design's `switch player.lyrics` is the whole of it and the modifiers after the group still apply to both branches. Separate from its opening so each edit is one line of text and the count of each is checked on its own.",
+      "test": "the installer's count, and the build"
+    },
+    {
+      "host": "default",
+      "id": "host-entries-are-not-only-for-the-signed-in",
+      "file": "Library/LibraryScreen.swift",
+      "find": "                }\n            }\n            .padding(.horizontal, DesignMetrics.pagePadding)\n            .padding(.bottom, 24)",
+      "replace": "                }\n                DesignHostEntries()\n            }\n            .padding(.horizontal, DesignMetrics.pagePadding)\n            .padding(.bottom, 24)",
+      "count": 1,
+      "why": "DesignHostEntries was added only to the signed-in lead, which quietly made Your files, Replay, Release Radar and the imports look like account features. The host does not treat them that way: Your files, Replay and the imports work signed out, and Release Radar reads what it can without an account. This is the same view in the signed-out lead, using the design's own cards and spacing, so the rows are there in both states and each row still opens the host's own screen.",
+      "test": "the installer applies it once; the build compiles the view in both leads"
     }
   ]
 }

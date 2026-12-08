@@ -25,9 +25,9 @@
       "file": "App/Sources/Shell/RootView.swift",
       "kind": "replace",
       "anchor": "PageScreen(route:",
-      "replacement": "DesignPageScreen(route:",
+      "replacement": "DesignRouteScreen(route:",
       "count": 2,
-      "why": "Home and Explore are PageScreens built in RootView's two tabs; the design's page view draws them."
+      "why": "Home and Explore are PageScreens built in RootView's two tabs. They are pushed through the adapter's DesignRouteScreen, which draws the design's page for the routes the design was drawn for and the host's own PageScreen for every other route — so an official route nobody has looked at keeps the official presentation instead of falling into a design page by being unknown."
     },
     {
       "id": "root-library",
@@ -52,9 +52,9 @@
       "file": "App/Sources/Shell/TabRoot.swift",
       "kind": "replace",
       "anchor": "PageScreen(route: route)",
-      "replacement": "DesignPageScreen(route: route)",
+      "replacement": "DesignRouteScreen(route: route)",
       "count": 1,
-      "why": "The default route destination. Replay, Your files, Release Radar, folders and local playlists keep their own official cases above it, so the host's newest screens stay untouched and reachable."
+      "why": "The default route destination. It goes through the adapter's DesignRouteScreen, which draws the design's page for an album, an EP, a playlist, an artist, Library and its lists, Home, Explore, Search and History, and the host's own PageScreen for everything else. Replay, Your files, Release Radar, folders and local playlists keep their own cases above it, and a route an official version adds without a case keeps the official screen."
     },
     {
       "id": "tab-downloads",

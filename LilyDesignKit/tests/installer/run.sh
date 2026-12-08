@@ -222,6 +222,10 @@ replaced=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["count
 [[ $edited -eq 2 ]] && ok "two official files edited, RootView and TabRoot" || bad "$edited official file(s) edited"
 [[ $replaced -eq 0 ]] && ok "no official file replaced" || bad "$replaced official file(s) replaced"
 grep -q 'DesignNowPlayingScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "RootView presents the design's player" || bad "the player anchor did not apply"
+# The design's pages are reached through the dispatcher, so an official route nobody has looked at keeps the
+# official screen instead of falling into a design page by being unknown.
+grep -q 'DesignRouteScreen(route: route)' "$host/App/Sources/Shell/TabRoot.swift" && ok "the route falls to the dispatcher" || bad "the route anchor did not apply"
+[[ $(grep -c 'DesignRouteScreen(route:' "$host/App/Sources/Shell/RootView.swift") -eq 2 ]] && ok "Home and Explore go through it too" || bad "RootView's two tabs did not both go through the dispatcher"
 grep -q 'environment(\\\.designTheme' "$host/App/Sources/Shell/RootView.swift" && ok "RootView sets the design's theme" || bad "the theme anchor did not apply"
 grep -q 'DesignLibraryScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "Library is the design's" || bad "the Library anchor did not apply"
 [[ $(git -C "$host" show HEAD:App/Sources/Theme/Theme.swift | shasum -a 256) == $(shasum -a 256 < "$host/App/Sources/Theme/Theme.swift") ]] \

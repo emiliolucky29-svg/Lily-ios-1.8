@@ -20,7 +20,9 @@ import sys
 LITERAL = re.compile(r'"(?:[^"\\\n]|\\.)*"|\'(?:[^\'\\\n]|\\.)*\'')
 NUMBER = re.compile(r"(?<![A-Za-z0-9_.])(?:0x[0-9A-Fa-f_]+|\d[\d_]*(?:\.\d[\d_]*)?(?:[eE][-+]?\d+)?)")
 DESIGN_TYPE = re.compile(r"\bDesign([A-Z][A-Za-z0-9_]*)")
-DECLARED = re.compile(r"\b(?:struct|class|enum|protocol|actor|typealias)\s+(Design[A-Za-z0-9_]*)")
+# A name the adaptation may produce: a type, or a free function — a module's global scope holds both, and the
+# third real build's ambiguity was a function.
+DECLARED = re.compile(r"\b(?:struct|class|enum|protocol|actor|typealias|func)\s+(Design[A-Za-z0-9_]*)")
 
 
 def split(src):
