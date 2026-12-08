@@ -3,14 +3,45 @@
 Written for the round that started at `a1d0089`. Everything below is what a command returned, not what was
 intended. Run ids are given so each line can be read at its source.
 
+## The repository moved, and the fast path to an IPA
+
+The fork was renamed: it is `emiliolucky29-svg/Lily-ios-1.8` now, so every link written against `Lily-ios` before
+this round answers 404. The addresses below are the ones that resolve.
+
+Two things changed about how a build is made:
+
+- **`lily-ipa-fast.yml`** builds the IPA and nothing else: extract, adapt, pack, install the ZIP into a clean
+  `36221093f07f` checkout, verify, compile Release for `iphoneos` through the official `scripts/build-ipa.sh`,
+  package, validate the file itself, publish. It runs on a push to an integration branch.
+- **`lily-design-delivery.yml`** keeps the kit's own tests, the official tests, the lint, the ZIP gate in a second
+  clean checkout and the build on `v1.0.7`, and is now started by hand. A push therefore queues one macOS job, not
+  two, for one machine.
+
+`scripts/build-ipa.sh` at `v1.0.8` takes **no arguments** — it writes `build/Lily.ipa`, ad-hoc signs the app and the
+widget with `Config/Lily.entitlements`, and refuses to build under `CI` without `LASTFM_API_KEY` and
+`LASTFM_API_SECRET`. The fast workflow calls it exactly as `release.yml` does, with `CI` cleared for that one step,
+so the app is built without Last.fm, which then reports itself unavailable, as the official unsigned build does.
+
 ## The kit, downloadable
 
 Every run now publishes under a path named after its own commit, and the branch it publishes to is added to
 rather than replaced. So a link printed by a run keeps serving that run's bytes when a later run is made:
 
 ```
-https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios/lilydesign-files/<commit>/LilyDesignKit-source.zip
+https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/<commit>/LilyDesignKit-source.zip
 ```
+
+The kit for `37ba61fea871` is the one this round built against, and it was installed into the real official checkout
+twice and verified both times:
+
+```
+https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/37ba61fea871/LilyDesignKit-source.zip
+SHA-256 6654b5fbbaf27080f04b7f7394c27eb8a57cce5c8feeab9ddfb539e9741121b4, 582,093 bytes, verified by download
+```
+
+Its record, written by the Linux job, is `lilydesign-delivery/provisional.json`: 90 files added under
+`App/Sources/LilyDesign`, 2 official files edited through their counted anchors, **0 replaced**, and
+`compiled: false` — because nothing had built when it was written.
 
 Two hashes circulated before this, and they were not a mistake in either direction — they were two different
 kits, at one address that each run overwrote:
@@ -21,6 +52,7 @@ kits, at one address that each run overwrote:
 | `a1d0089` | 551,627 | `b875cd77830cc8263ac7fbf268c2390c0ada481aad47f266a592965531a2c2ce` | packed after them; this is the ZIP measured by hand |
 
 Neither is compiled. Both were packed by the Linux job, which needs no Xcode.
+
 
 The kit for `fba2f72` is the one this round delivered, and its address does not change:
 
