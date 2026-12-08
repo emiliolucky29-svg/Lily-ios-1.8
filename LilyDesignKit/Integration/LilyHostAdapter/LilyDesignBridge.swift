@@ -40,32 +40,79 @@ extension AppModel {
 /// the host's own `ArtworkPalette.colours` and `ArtworkPalette.atmosphere` over it. The vivid colour and the mesh
 /// are therefore the same values the host's `ArtworkColours` holds for that song, and the atmosphere is the
 /// design's, computed by the same public API the design's own file calls.
+///
+/// What it is doing is a state, not a guess: an artwork is wanted, being fetched, computed, or known to be
+/// unavailable, and only a completed one is remembered as done. A nil image is *not* recorded against its URL, so the
+/// next request for the same artwork tries again; a cancelled load leaves the colours that were showing, so the
+/// backdrop's crossfade still has both songs' colours to go between; and a result that lands after the song has
+/// changed again is dropped rather than shown as the new song's.
 @Observable
 @MainActor
 final class DesignArtworkStore {
     static let shared = DesignArtworkStore()
 
-    private(set) var colours: DesignArtworkColours?
+    /// Where the artwork for the design's colours has got to.
+    enum Phase: Equatable {
+        /// No artwork, so the design's backdrop falls back to the theme's panel, as the host's does when it has none.
+        case idle
+        /// Asked for, before the fetch begins.
+        case wanted(String)
+        /// The image is being fetched.
+        case fetching(String)
+        /// The image is had and the colours are being computed.
+        case computing(String)
+        /// The colours for this artwork, which are `colours`.
+        case loaded(String)
+        /// No image for it, which is not remembered as done: the same URL is tried again when next asked for.
+        case unavailable(String)
+        /// The image was had and the computation failed, which is not remembered either.
+        case failed(String)
+    }
 
-    /// The artwork these were made from, so the same song twice is not computed twice, and a result that lands
-    /// after the song has changed again is dropped.
-    @ObservationIgnored private var madeFor: String?
+    private(set) var colours: DesignArtworkColours?
+    private(set) var phase = Phase.idle
+
     @ObservationIgnored private var load: Task<Void, Never>?
 
+    /// Asks for `url`'s colours. The same artwork already had is not computed again, and one that is being
+    /// fetched is waited on rather than fetched twice.
     func follow(_ url: String?) async {
-        guard url != madeFor else { return }
-        madeFor = url
-        load?.cancel()
-        load = nil
         guard let url else {
+            // No artwork at all: the host's own colours clear here too, so the design's backdrop shows its panel
+            // rather than the last song's cover.
+            load?.cancel()
+            load = nil
             colours = nil
+            phase = .idle
             return
         }
+        switch phase {
+        case .loaded(let done) where done == url && colours != nil:
+            return
+        case .wanted(let busy), .fetching(let busy), .computing(let busy) where busy == url:
+            await load?.value
+            return
+        default:
+            break
+        }
+        phase = .wanted(url)
+        load?.cancel()
         let work = Task { [weak self] in
-            guard let image = await LyricCard.artwork(url), !Task.isCancelled else { return }
+            guard let self else { return }
+            phase = .fetching(url)
+            guard let image = await LyricCard.artwork(url) else {
+                // Not done: `unavailable` is not `loaded`, so the same thumbnail is tried again next time.
+                guard !Task.isCancelled, case .fetching(let current) = phase, current == url else { return }
+                phase = .unavailable(url)
+                return
+            }
+            guard !Task.isCancelled else { return }
+            phase = .computing(url)
             let made = await DesignArtworkColours.of(image)
-            guard !Task.isCancelled, let self, madeFor == url else { return }
+            // Another song meanwhile: its request owns the store, and this result is dropped.
+            guard !Task.isCancelled, case .computing(let current) = phase, current == url else { return }
             colours = made
+            phase = .loaded(url)
         }
         load = work
         await work.value

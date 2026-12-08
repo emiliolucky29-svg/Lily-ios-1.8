@@ -287,14 +287,17 @@ else
     bad "the album appearance files are not in the installed tree"
 fi
 # Every extension on a Design… type in the adapted tree must still be there in the installed one, whichever file
-# declares the type. This is the whole class of the defect, not the one instance of it.
-lost_ext=""
-while IFS= read -r line; do
-    [[ -z $line ]] && continue
-    grep -rqF "$line" "$host/App/Sources/LilyDesign" || lost_ext="$lost_ext ${line#extension }"
-done < <(grep -rho '^extension Design[A-Za-z0-9_]*' "$here/Adapted/App/Sources" | sort -u)
-[[ -z $lost_ext ]] && ok "every extension on the design's own types is installed" \
-    || bad "these extensions were lost:$lost_ext"
+# declares the type. This is the whole class of the defect, not the one instance of it: every extension on a
+# `Design…` type, whichever file declares the type, must be installed with exactly the design's body — nested types,
+# generic constraints, private and fileprivate extensions, initialisers, computed properties and conformances included,
+# because it is the body that is compared rather than its name.
+output=$(python3 "$here/tests/installer/extension_blocks.py" \
+    "$here/Adapted/App/Sources" "$host/App/Sources/LilyDesign" 2>&1)
+status=$?
+[[ $status -eq 0 ]] && ok "$(printf '%s' "$output" | head -1)" || {
+    bad "an extension on the design's own type is missing or differs"
+    while IFS= read -r line; do detail "extension_blocks said: $line"; done < <(printf '%s\n' "$output" | head -12)
+}
 
 note "No installed file shares its name with another: one .stringsdata per file name"
 # Swift writes one `.stringsdata` per source file, named after the file, and Xcode compiles them into one
