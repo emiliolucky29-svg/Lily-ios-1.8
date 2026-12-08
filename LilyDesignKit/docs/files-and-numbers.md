@@ -30,18 +30,21 @@ a design kit would turn the kit into a fork of the whole application — the opp
 
 ## Of the 91
 
-The installer sorts each one against the official version it is going into:
+The installer sorts each one against the official version it is going into, and since 0.3.0 it sorts them
+three ways instead of two:
 
-- **replaced** — an official file sits at that path, so the design's takes its place. `NowPlayingScreen`,
-  `LyricsPanel`, `AlbumDetailView`, `LibraryScreen`, `PageScreen`, `PageModel`, `PageHeaderView`, `Skeleton`…
-- **added** — the official version has nothing there. `PlayerBar`, `PlayerPhonePresentation`, `PlayerBackdrop`,
-  `PlayerMarqueeTitle`, `QueuePanel`, `AlbumPalette`, `PlaylistMetrics`…
+- **installed** — 89 of the 91, each added under `App/Sources/LilyDesign/<the same folder>/Design<its name>`,
+  with the design's own type names (`DesignNowPlayingScreen`, `DesignPlayerBar`, `DesignAlbumDetailView`…).
+  Nothing official sits at those paths, so nothing official is replaced;
+- **left to the host** — 2: `Pages/PageModel.swift`, because the host builds one per screen and the design's
+  views read it, and `Components/ScaledFont.swift`, because it declares no type of its own and the host's copy
+  declares the same two `View` methods. `Integration/exclusions.json` gives the reason for each;
+- **added by the adapter** — 1: `Integration/LilyHostAdapter/LilyDesignBridge.swift`, installs as
+  `App/Sources/LilyDesign/LilyDesignBridge.swift`.
 
-One is neither: the design's `Theme.swift` becomes `Theme/DesignTheme.swift`, beside the official `Theme`, because that
-file has members ours does not and official screens use them.
-
-The exact split is printed by `scripts/inventory-lily-design.sh`, which writes `docs/inventory.md` from git — regenerate
-it rather than trusting a hand count, and the workflow runs it on every build.
+So an install adds 90 files (89 of the design's and 1 adapter) and edits 2 official files at 8 counted anchors,
+and replaces none. `docs/file-inventory.json` follows all 91 from the checkpoint to where each ends up — its blob,
+its source SHA-256, its adapted SHA-256, its install path and its state — and the workflow writes it on every run.
 
 ## Resources
 

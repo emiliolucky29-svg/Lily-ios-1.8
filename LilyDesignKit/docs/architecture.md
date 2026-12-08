@@ -16,12 +16,13 @@ Adapted/              the same files, every design type prefixed Design…
         v
 Lily (the host)       App/Sources/LilyDesign/**   the design's views, added
                       App/Sources/Shell/**        two files, a few counted anchors
+                      Integration/profiles.json  seven counted edits, applied to Adapted/ on the way in
 ```
 
 Nothing official is replaced. The host keeps every file it has, under its own name, with its own code, so
 every official capability that existed before the install still compiles and still runs.
 
-## Why the design's types carry a prefix
+## Why the design's types and files carry a prefix
 
 The design was written as the whole app: its files sit at the same paths as the official ones and declare
 the same names — `Theme`, `NowPlayingScreen`, `PageScreen`, `PlayerBar`, `LibraryScreen`, `MiniPlayer`,
@@ -39,6 +40,13 @@ So every type the design declares at the top level of a file is given the design
 | `struct PageScreen` | `struct DesignPageScreen` | `PageScreen`, untouched |
 | `struct MiniPlayer` | `struct DesignMiniPlayer` | `MiniPlayer`, untouched |
 | `\.theme` | `\.designTheme` | `\.theme`, untouched |
+| `Theme.swift` (the file) | `DesignTheme.swift` | `Theme.swift`, untouched |
+
+The file names carry it too, and for one reason: Swift writes one `.stringsdata` per source file, named after
+the file, and the first real build failed 46 times with `Multiple commands produce '…/ArtworkView.stringsdata'`.
+The file is `App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift`, beside the host's own
+`NowPlayingScreen.swift`, and `tests/installer/run.sh` counts base names in the installed tree so the collision
+cannot come back quietly.
 
 `scripts/lib/adapt_overlay.py` makes that change on Swift tokens, not on text: a word inside a comment or
 a string is left alone, and a name after a dot (a member, not a type) is left alone. It writes
@@ -47,14 +55,21 @@ it removed, so the difference between `Overlay/` and `Adapted/` is auditable lin
 
 It also removes, from the design's copy of the theme file, the two extensions the official `Theme.swift`
 already declares in the same module (`RGB.white`/`.black`/`.mixed`/`.darker`, `Color.init(rgb:)`). It names
-the members it removes instead of cutting the file's tail, and it refuses to remove a block that declares
-anything beyond them.
+the members it removes instead of cutting the file's tail, it refuses to remove a block that declares anything
+beyond them, and it removes from the start of the header's line — the second real build's two errors were the
+`nonisolated` it used to leave behind there.
+
+Two files are not installed at all, and `Integration/exclusions.json` says why for each:
+`Components/ScaledFont.swift`, which declares no type of its own, so the rename has nothing to rename, and
+whose two `View` methods the host's own copy declares with identical bodies; and `Pages/PageModel.swift`,
+which the host builds one of per screen and which the design's views read.
 
 ## Where the design is composed into the host
 
 `Integration/composition.json` is the list, and it is the whole of it: eight anchors in two official files.
 Each names the text it expects and how many times, so a host that moved stops the install rather than
-editing the wrong place. `docs/integration-points.md` prints them.
+editing the wrong place. `docs/integration-points.md` prints them, and says why a new official route keeps
+its own official screen.
 
 The host's own screens stay: Search, Settings, Replay, Your files, Release Radar, folders, local playlists
 and the rest are official, reached from the host's own navigation, and unchanged. The design's screens take
@@ -83,7 +98,7 @@ kit, and no projection that renames `AppModel` into something else.
   so they compile inside the app target. A Swift package that compiled without Lily would prove nothing about
   these views, and rewriting them into contract consumers would touch every view — which is the
   regeneration the brief forbids.
-- **The Swift package is not linked into the app in 0.3.0.** `Sources/LilyDesignContracts` and
+- **The Swift package is not linked into the app in 0.4.0.** `Sources/LilyDesignContracts` and
   `Sources/LilyDesign` build and pass their own tests, and they hold the presentation contracts, the colour
   maths and a host-free `DesignModel`. Nothing in the app reads them yet, so this kit does not claim they
   are the app's runtime. Linking them, or porting a screen to them, is the next step and it needs its own

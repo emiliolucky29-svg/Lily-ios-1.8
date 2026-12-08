@@ -56,13 +56,16 @@ type names and file names, and the only official files written are the eight anc
 
 Two workflows, separate on purpose:
 
-- `.github/workflows/lily-design-kit-checks.yml` (Linux, about 30 s): extract, adapt, the rename audit, the installer's
-  checks, the plan against a real checkout, install, verify, second install, the inventory of all 91 files, pack,
-  publish. It needs no Xcode, so the kit is downloadable whatever the Mac queue does. It also tries the same kit on
-  `v1.0.7`.
+- `.github/workflows/lily-design-kit-checks.yml` (Linux, about a minute): extract, adapt, the rename audit, the
+  installer's checks, the plan against a real checkout, install, verify, second install, the inventory of all 91
+  files, pack, publish under a path named after the commit. It needs no Xcode, so the kit is downloadable whatever
+  the Mac queue does. It also tries the same kit on `v1.0.7`.
 - `.github/workflows/lily-design-delivery.yml` (macOS, `xcode-27`): takes the ZIP the Linux job packed for the same
-  commit, installs from it, builds, packages the IPA, and gates the result by installing the same ZIP into a second
-  clean checkout and building that.
+  commit, installs from it, runs the kit's tests and the official ones, lints, builds, packages an unsigned test
+  IPA, and gates the result by installing the same ZIP into a second clean checkout and building that.
+
+Both are keyed by the commit in their `concurrency` group, so a push never replaces a delivery that is waiting or
+building; `workflow_dispatch` with its `commit` input repeats a delivery for a commit already pushed.
 
 ## What to change when an official version moves
 
@@ -70,10 +73,13 @@ Two workflows, separate on purpose:
 |---|---|
 | `… has N of 'X', and the kit expects M` | the anchor moved. Read the new file, update `Integration/composition.json`, and say why in its `why`. |
 | `the host does not declare X` | the host renamed or removed a member the design calls. Add an edit to `Integration/profiles.json`, with the text it replaces and the reason. |
+| `… has 4 of '…', and the kit expects 5` | a profile's text moved. Read the adapted file, correct the `find` and its `count`, and say why. A profile that no longer applies stops the install; it never applies half. |
 | the build fails in the adapter | a host type moved. Fix it in `Integration/LilyHostAdapter`, not in a view. |
 | the build fails in one of our views | the host API that view reads changed. The smallest edit that makes it compile is allowed, in a profile or the adapter — never in `Overlay/`, which is the checkpoint's bytes. A rewrite to make an error go away is not. |
-| `Multiple commands produce …/X.stringsdata` | two source files share a base name in one target. The design's files are prefixed for exactly this; a new collision needs a new name. |
-| it builds, but an official feature is unreachable | a capability the design's screen does not draw. Record it in `docs/feature-coverage.json` as `hostOnly`, or wire it through its official screen and say which. |
+| `Multiple commands produce …/X.stringsdata` | two source files share a base name in one target. The design's files are prefixed for exactly this; a new collision needs a new name, and the installer's checks count them. |
+| `Expressions are not allowed at the top level` | the adaptation removed a block and left a modifier behind. `trim_repeated_extensions` in `scripts/lib/adapt_overlay.py` is where that is decided; it checks the line it starts on and fails rather than cutting too little. |
+| the job says success with errors in it | a step is `continue-on-error` so the files are published anyway. The last step of the delivery job decides its status from those outcomes; keep it last. |
+| it builds, but an official feature is unreachable | a capability the design's screen does not draw. Wire it through its official screen — a row in `DesignHostEntries`, a route, or the host's own method — and record it in `docs/feature-coverage.json` with the stages it reached; or say why it is not wired, as chapters and the top bar do. |
 
 ## What is deliberately not automated
 
