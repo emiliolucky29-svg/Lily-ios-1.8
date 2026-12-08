@@ -1,3 +1,5 @@
+import CoreGraphics
+import Foundation
 import SwiftUI
 import YTMCore
 
@@ -91,7 +93,8 @@ final class DesignArtworkStore {
         switch phase {
         case .loaded(let done) where done == url && colours != nil:
             return
-        case .wanted(let busy), .fetching(let busy), .computing(let busy) where busy == url:
+        case .wanted(let busy) where busy == url, .fetching(let busy) where busy == url,
+             .computing(let busy) where busy == url:
             await load?.value
             return
         default:
@@ -133,6 +136,106 @@ extension Route {
     /// adapter rather than in a second model. Declaring it here is not a redeclaration, which is why
     /// `scripts/lib/host_equivalence_audit.py` does not require it of the host and does not require it to be absent.
     var listsAlbums: Bool { self == .library || self == .libraryAlbums }
+}
+
+// The nine atmosphere regions the design's backdrop interpolates under its lyrics, from the artwork.
+//
+// `ArtworkPalette.atmosphere(_:)` was the host's own function for this, and the design's `ArtworkColours.of(_:)` called
+// it. v1.0.8 removed it — its own `ArtworkColours` keeps `vivid` and `mesh` and nothing else — so the design's backdrop
+// had nothing to compute the regions it exists for. This is that function, moved here unchanged: the same 16 × 16
+// sRGB sample taken from the centre square, the same nine Gaussian-weighted regions on a 3 × 3 grid, the same
+// `readable(rgb(h, min(s * 0.65, 0.32), 0.28 + l * 0.18), light: true)`, and the same `ArtworkPalette` helpers it
+// called, all of which the host still has. The regions are therefore the design's own values, not an approximation
+// of them. `Integration/profiles.json` points the design's one call at it.
+nonisolated enum DesignAtmosphere {
+    /// The nine regions, row by row from the top left.
+    static func regions(of image: CGImage) -> [RGB] {
+        let edge = 16
+        let pixels = sample(image, edge: edge)
+        return (0..<9).map { cell in
+            let cx = Double(cell % 3) / 2
+            let cy = Double(cell / 3) / 2
+            var (r, g, b, weight) = (0.0, 0.0, 0.0, 0.0)
+            for y in 0..<edge {
+                for x in 0..<edge {
+                    let dx = (Double(x) + 0.5) / Double(edge) - cx
+                    let dy = (Double(y) + 0.5) / Double(edge) - cy
+                    let w = exp(-(dx * dx + dy * dy) / (2 * 0.24 * 0.24))
+                    let pixel = pixels[y * edge + x]
+                    r += pixel.r * w
+                    g += pixel.g * w
+                    b += pixel.b * w
+                    weight += w
+                }
+            }
+            let (h, s, l) = hsl(RGB(r: r / weight, g: g / weight, b: b / weight))
+            // `readable(_, light: true)` is `readable(_, look: .light)`, the host's own public entry point.
+            return ArtworkPalette.readable(rgb(h, min(s * 0.65, 0.32), 0.28 + l * 0.18), look: .light)
+        }
+    }
+
+    /// The host's `ArtworkPalette.hsl`, which is internal to YTMCore and so cannot be called from the app target.
+    /// Copied character for character; the adapter imports the module but not its private helpers.
+    private static func hsl(_ colour: RGB) -> (h: Double, s: Double, l: Double) {
+        let (r, g, b) = (colour.r, colour.g, colour.b)
+        let high = max(r, g, b)
+        let low = min(r, g, b)
+        let l = (high + low) / 2
+        let d = high - low
+        if d < 1e-6 { return (0, 0, l) }
+        let s = d / (1 - abs(2 * l - 1))
+        let h = if high == r {
+            remainder((g - b) / d, 6)
+        } else if high == g {
+            (b - r) / d + 2
+        } else {
+            (r - g) / d + 4
+        }
+        return (h * 60, s, l)
+    }
+
+    /// The host's `ArtworkPalette.rgb`, and its `euclideanRemainder`, for the same reason.
+    private static func rgb(_ h: Double, _ s: Double, _ l: Double) -> RGB {
+        let c = (1 - abs(2 * l - 1)) * s
+        let x = c * (1 - abs(remainder(h / 60, 2) - 1))
+        let m = l - c / 2
+        let (r, g, b): (Double, Double, Double) = switch Int(h / 60) {
+        case 0: (c, x, 0)
+        case 1: (x, c, 0)
+        case 2: (0, c, x)
+        case 3: (0, x, c)
+        case 4: (x, 0, c)
+        default: (c, 0, x)
+        }
+        return RGB(r: r + m, g: g + m, b: b + m)
+    }
+
+    private static func remainder(_ value: Double, _ divisor: Double) -> Double {
+        let remainder = value.truncatingRemainder(dividingBy: divisor)
+        return remainder < 0 ? remainder + divisor : remainder
+    }
+
+    /// The centre square scaled to `edge` × `edge` in sRGB, black where it can't be drawn — the host's own sample,
+    /// whose `ArtworkPalette.sample` is private and so cannot be called from here.
+    private static func sample(_ image: CGImage, edge: Int) -> [RGB] {
+        var bytes = [UInt8](repeating: 0, count: edge * edge * 4)
+        bytes.withUnsafeMutableBytes { buffer in
+            guard let space = CGColorSpace(name: CGColorSpace.sRGB),
+                  let context = CGContext(
+                      data: buffer.baseAddress, width: edge, height: edge, bitsPerComponent: 8,
+                      bytesPerRow: edge * 4, space: space, bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+                  )
+            else { return }
+            context.interpolationQuality = .high
+            let scale = Double(edge) / Double(min(image.width, image.height))
+            let width = Double(image.width) * scale
+            let height = Double(image.height) * scale
+            context.draw(image, in: CGRect(x: (Double(edge) - width) / 2, y: (Double(edge) - height) / 2, width: width, height: height))
+        }
+        return stride(from: 0, to: bytes.count, by: 4).map {
+            RGB(r: Double(bytes[$0]) / 255, g: Double(bytes[$0 + 1]) / 255, b: Double(bytes[$0 + 2]) / 255)
+        }
+    }
 }
 
 // The official screens and controls the design's own pages do not draw, given a way in from the page nearest

@@ -163,6 +163,166 @@
     },
     {
       "host": "default",
+      "id": "translation-is-a-choice-of-three-not-a-switch",
+      "file": "NowPlaying/LyricsPanel.swift",
+      "find": "let translate = app.settings.value.lyricsTranslation && lyrics.hasTranslations",
+      "replace": "let translate = app.settings.value.lyricsTranslation != .off && lyrics.hasTranslations",
+      "count": 1,
+      "why": "Settings.lyricsTranslation is LyricsTranslation (off, under, only), not a Bool, so `&&` on it does not compile. The design asked whether translations are shown at all, which is now `!= .off`; both `under` and `only` show them, and the line view still decides where. The expression's other half is the design's own.",
+      "test": "the build compiles the line against the host's enum"
+    },
+    {
+      "host": "default",
+      "id": "no-lyrics-diagnostics-on-this-host",
+      "file": "NowPlaying/LyricsPanel.swift",
+      "find": "        app.settings.value.lyricsDiagnostics ? .diagnostic : .standard",
+      "replace": "        // The host's Settings carries no lyrics diagnostics switch, so the design's diagnostic style has\n        // nothing to be switched on by: the standard style it otherwise used is the one this host can show.\n        .standard",
+      "count": 1,
+      "why": "The design could draw its lyric rows in a diagnostic style, for measuring their frames, behind `Settings.lyricsDiagnostics`. The host's Settings has no such member and no equivalent, so the read does not compile. The alternative would be an always-on diagnostic look, which is not what the design drew for anyone; `.standard` is the appearance the design used with the switch off. Nothing else in the panel changes.",
+      "test": "the build compiles the line; the diagnostic style remains in the design's source, unused, and is recorded in feature-coverage.json"
+    },
+    {
+      "host": "default",
+      "id": "shuffle-is-set-through-the-settings",
+      "file": "NowPlaying/Queue/QueuePanel.swift",
+      "find": "{ app.player.setShuffle(settings.shuffle == .off) }",
+      "replace": "{ app.settings.value.shuffle = settings.shuffle == .off ? .on : .off }",
+      "count": 1,
+      "why": "The host's PlayerController has no setShuffle: shuffle is a Setting, and the player applies it from there (`apply(_:)` calls `queue.setShuffle(new.shuffle != .off)` and then `queueEdited()`). Writing the setting is therefore the host's own way to do what the design's button meant, and it keeps one source of truth; the design's three-state shuffle still shows `smart` as on and this button still turns it off.",
+      "test": "the build compiles it; the button writes the host's own Setting, which the player observes"
+    },
+    {
+      "host": "default",
+      "id": "clearing-the-queue-drops-what-comes-next",
+      "file": "NowPlaying/Queue/QueuePanel.swift",
+      "find": "app.player.clearQueue()",
+      "replace": "app.player.clearUpcoming()",
+      "count": 1,
+      "why": "The host's method for what the design's Clear does is clearUpcoming(): it drops every entry after the playing one, cancels the radio or playlist still on its way, and keeps the song playing. The design's own name for it was clearQueue, which the host never had.",
+      "test": "the build compiles it; the method is read from PlayerController+QueueEdits.swift at the pinned commit"
+    },
+    {
+      "host": "default",
+      "id": "the-autoplay-run-is-the-recommended-run",
+      "file": "NowPlaying/Queue/QueuePanel.swift",
+      "find": "let split = upcoming.firstIndex { $0.isAutoplay } ?? upcoming.count",
+      "replace": "let split = upcoming.firstIndex { $0.isRecommended } ?? upcoming.count",
+      "count": 1,
+      "why": "The design split the queue where AutoPlay's songs begin, by an `isAutoplay` flag its own Queue marked them with. The host marks the same entries `isRecommended` — Smart Shuffle's and the autoplay radio's, which are exactly the entries the design's section draws apart — and has no isAutoplay. The split, the two sections and everything drawn from them are the design's own.",
+      "test": "the build compiles it; `isRecommended` is read from Queue.swift at the pinned commit"
+    },
+    {
+      "host": "default",
+      "id": "the-host-removes-by-offsets",
+      "file": "NowPlaying/Queue/QueueTrackRows.swift",
+      "find": "app.player.removeQueue(entryID: entry.id)",
+      "replace": "app.player.removeFromQueue(atOffsets: IndexSet(integer: base + index))",
+      "count": 2,
+      "why": "The host's queue edits are addressed by entry offsets, as SwiftUI's onDelete gives them: removeFromQueue(atOffsets:). The design addressed an entry by its id, through a removeQueue the host never had. `base + index` is the offset the design already computes for playNext, jump and the drag, so the swipe and the menu row remove exactly the row they are on.",
+      "test": "the build compiles both sites; the offsets are the ones the row already uses for jump(to:)"
+    },
+    {
+      "host": "default",
+      "id": "the-host-moves-by-offsets",
+      "file": "NowPlaying/Queue/QueueTrackRows.swift",
+      "find": "app.player.moveQueue(entryID: current.id, to: base + to)",
+      "replace": "app.player.moveQueue(fromOffsets: IndexSet(integer: base + index), toOffset: base + to)",
+      "count": 1,
+      "why": "As the removal above: the host moves by SwiftUI's offsets, moveQueue(fromOffsets:toOffset:), where `toOffset` is an index from before the move. The design's drag already computes the target row as `to`, and `base` is where its list starts in the player's queue, so the arithmetic is the design's own and only the call's shape changes.",
+      "test": "the build compiles it; the drag's own target and base are unchanged"
+    },
+    {
+      "host": "default",
+      "id": "the-shelves-test-must-be-visible-to-the-page",
+      "file": "Pages/PageContent.swift",
+      "find": "private extension Continuation {",
+      "replace": "extension Continuation {",
+      "count": 1,
+      "why": "The design declared `private extension Continuation`, which in Swift 6 makes `isShelves` fileprivate, and the page's body reads it from a closure the compiler treats as outside that access — 'isShelves is inaccessible due to fileprivate protection level', twice. The host's own PageContent.swift declares the very same test as a fileprivate extension of its own, so an internal one here collides with nothing; the test's body is the design's, character for character.",
+      "test": "the build compiles both reads; the member is the design's own text"
+    },
+    {
+      "host": "default",
+      "id": "the-fields-own-account-button",
+      "file": "Pages/PageContent.swift",
+      "find": "AccountButton(edge: 44, size: 32)",
+      "replace": "AccountButton(inline: true)",
+      "count": 1,
+      "why": "The host's AccountButton had `edge` and `size`; v1.0.8's takes `inline`, and fixes its own edge at `AccountButton.inlineEdge` (44) with a glass circle behind it — the same 44-point tap area the design asked for, and where the design drew it, in Home's greeting row.",
+      "test": "the build compiles it; the host's own default is the 44 the design asked for"
+    },
+    {
+      "host": "default",
+      "id": "the-skeletons-account-button",
+      "file": "Components/Skeleton.swift",
+      "find": "AccountButton(edge: 44, size: 32)",
+      "replace": "AccountButton(inline: true)",
+      "count": 1,
+      "why": "As above: the same AccountButton in Home's bone header, which has to keep the same footprint as the row it stands in for.",
+      "test": "the build compiles it"
+    },
+    {
+      "host": "default",
+      "id": "search-results-are-the-hosts-page-content-now",
+      "file": "Pages/PageScreen.swift",
+      "find": "SearchResults(page: page, model: model)",
+      "replace": "PageContent(page: page, route: route, model: model, lead: lead)",
+      "count": 1,
+      "why": "The host's `SearchResults` is gone: in v1.0.8 SearchScreen builds a `PageScreen` for the query, and its results are drawn by PageContent, which sets a search's rows as Apple Music does. So the host's own current rendering of a search page is PageContent, and that is what the design's search branch now draws — the same view the design's own else-branch already used, passed the lead the design passes everywhere else.",
+      "test": "the build compiles it; the route is the design's own, so the search branch is only reached for a search"
+    },
+    {
+      "host": "default",
+      "id": "the-layout-switch-covers-what-the-host-added",
+      "file": "Pages/SectionRows.swift",
+      "find": "            case .grid, .chips, .speedDial:\n                // Until the page's width is measured, so no card is sized to nothing.\n                EmptyView()\n            }",
+      "replace": "            case .grid, .chips, .speedDial, .chipRows:\n                // Until the page's width is measured, so no card is sized to nothing.\n                EmptyView()\n            default:\n                // A layout the host adds next: its own row is still drawn above, and its cards wait for a width.\n                EmptyView()\n            }",
+      "count": 1,
+      "why": "The design switched over the host's CardLayout case by case, and v1.0.8 added `.chipRows`, so the switch stopped being exhaustive — the same defect the section bones had. The named cases are unchanged and the default only covers layouts the design never drew; nothing about a layout the design does draw changes.",
+      "test": "the build compiles the switch; the exhaustive case list is the design's, plus the host's new case and a default"
+    },
+    {
+      "host": "default",
+      "id": "a-playlists-option-takes-a-list-of-songs",
+      "file": "Library/PlaylistPickerSheet.swift",
+      "find": "playlists = try await app.api.playlists(adding: track.id)",
+      "replace": "playlists = try await app.api.playlists(adding: [track.id])",
+      "count": 1,
+      "why": "The host's `playlists(adding:)` takes `[String]`, one call for whichever songs are going in, where the design's host took a single ID. The design asks about the one song its sheet is for, so the list holds that song and nothing else.",
+      "test": "the build compiles it; the option's `contains` still comes from the same reply"
+    },
+    {
+      "host": "default",
+      "id": "adding-to-a-playlist-goes-through-the-public-call",
+      "file": "Library/PlaylistPickerSheet.swift",
+      "find": "            try await app.api.addToPlaylist(playlist.id, videoIds: [id])",
+      "replace": "            try await app.api.addMissing(to: playlist.id, videoIds: [id])",
+      "count": 1,
+      "why": "`addToPlaylist` is internal in v1.0.8's YTMKit, so the app target cannot call it; `addMissing(to:videoIds:)` is public and is what the host's own code calls to put songs in a playlist — it adds the one song, and only skips a song YouTube says the playlist already holds, which the design's row has already checked and toasted. Same request, one reachable entry point.",
+      "test": "the build compiles it; the method is public and read from YTMusic+LibraryEdits.swift at the pinned commit"
+    },
+    {
+      "host": "default",
+      "id": "the-rows-arrow-drawn-where-the-host-dropped-it",
+      "file": "Library/LibraryScreen.swift",
+      "find": "                Chevron()",
+      "replace": "                Image(systemName: \"chevron.right\")\n                    .font(.system(size: 13, weight: .semibold))\n                    .foregroundStyle(theme.textDim)\n                    .accessibilityHidden(true)",
+      "count": 1,
+      "why": "The design's Library row ends in the host's own `Chevron`, the arrow Settings draws; v1.0.8 no longer declares that view anywhere, so the name has nothing behind it. These four lines are the host's Chevron's body, character for character — its system name, its 13-point semibold, its dim colour and its hidden-from-VoiceOver — so the row draws the same arrow it drew before, in the one place the design used it.",
+      "test": "the build compiles it; the four lines are the removed view's own body, not a new drawing"
+    },
+    {
+      "host": "default",
+      "id": "the-nine-atmosphere-regions-computed-here",
+      "file": "Theme/ArtworkColours.swift",
+      "find": "atmosphere: ArtworkPalette.atmosphere(image)",
+      "replace": "atmosphere: DesignAtmosphere.regions(of: image)",
+      "count": 1,
+      "why": "The design's backdrop draws the nine atmosphere regions of the artwork under its lyrics, computed by `ArtworkPalette.atmosphere`. v1.0.8 removed that function — its own ArtworkColours keeps vivid and mesh only — so the design's own `of(_:)` has nothing to call and its backdrop loses the nine regions it exists for. `DesignAtmosphere` in the adapter is the removed function, kept with the same sampling, the same nine Gaussian regions, the same lightness and saturation limits and the same sRGB 16 × 16 sample, so the regions are the design's own values rather than a replacement's.",
+      "test": "the build compiles it; DesignAtmosphere.regions is the host's removed body, and its output is what the design's backdrop read before"
+    },
+    {
+      "host": "default",
       "id": "the-anchors-measured-once",
       "file": "NowPlaying/PlayerPhonePresentation.swift",
       "find": "                    let frames = anchors.mapValues { space[$0] }",
