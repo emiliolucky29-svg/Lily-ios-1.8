@@ -53,6 +53,26 @@ The fix itself is now checked where the error was: the installer's tests run on 
 a modifier on its own`, and `the file ends with a declaration's closing brace`. That is the defect the compiler
 named, gone from the tree that is installed, rather than the same file left as it was.
 
+## What v1.0.8 changed under the design
+
+`36221093f07f` is the release tagged `v1.0.8`, and it moved several things the kit had been written against. Each
+was read from the official sources at that commit, not assumed:
+
+| Fact | Read from | What the kit does about it |
+|---|---|---|
+| `scripts/build-ipa.sh` takes **no arguments**, writes `build/Lily.ipa`, and exits when `CI` is set without `LASTFM_API_KEY`/`LASTFM_API_SECRET` | `scripts/build-ipa.sh` | the fast workflow calls it as `release.yml` does, with `CI` cleared for that one step, so the app builds without Last.fm, as the official unsigned build does |
+| `scripts/` holds only `build-ipa.sh`, `lint.sh`, `release-notes.sh`: there is **no `validate-ipa.sh`** | `contents/scripts` | the workflow makes every check on the file itself instead of calling a validator that is not there |
+| it ad-hoc signs the app and the widget with `Config/Lily.entitlements`, so the widget keeps its App Group | `scripts/build-ipa.sh` | the IPA is reported as ad hoc with no certificate, which is what a signing tool replaces; the workflow fails if a certificate is found |
+| `MARKETING_VERSION = 1.0.8`, `CURRENT_PROJECT_VERSION = 1`, `IPHONEOS_DEPLOYMENT_TARGET = 26.0`, widget `local.lily.ios.widget`, `App` is a `PBXFileSystemSynchronizedRootGroup` | `Lily.xcodeproj/project.pbxproj` | the version and bundle ids are checked in the built app; no project edit is needed for the added files |
+| `PageModel.swift` replaced `Route.listsAlbums` with `sortsLibrary` and `LibraryList`, and kept `listsPlaylists`, `showsPinBadges`, `pagesOnScroll` | `App/Sources/Pages/PageModel.swift` | `listsAlbums` stays declared in the adapter, where the design's `PageScreen` reads it; `host_equivalence_audit.py` requires the three the host still has and says why it does not require this one |
+| `Theme.swift` still declares `extension RGB` (`white`, `black`, `mixed`, `darker`) and `Color(rgb:)` | `App/Sources/Theme/Theme.swift` | the design's copies stay removed, which is what stopped the top-level-expressions errors |
+| `LyricCard.artwork(_:)` is the host's own artwork lookup: any copy in memory at `ImagePipeline.smallEdge`, else a fetch at that edge | `App/Sources/NowPlaying/LyricCard.swift` | `DesignArtworkStore` reads the image through it, so the design's colours are computed from the same pixels at the same size as the host's own |
+| `Pages/Album`, `Pages/Artist` and `Pages/Playlist` are gone; albums, artists and playlists are drawn from `PageContent`, `PageHeaderView` and `PageScreen` | the tree at `36221093` | nothing: the design brings its own album, artist and playlist views, and the two official files the install touches are `NowPlayingScreen.swift` and `TabRoot.swift` |
+
+Two defects were found by reading those sources and fixed in the kit before any build: the artwork store called
+`LyricCard.artwork(url)` without the `CoreGraphics` import the returned `CGImage` needs, and the store's doc
+described a lookup it did not make. Both are in `Integration/LilyHostAdapter/LilyDesignBridge.swift`.
+
 ## The Linux checks, on the real official checkout
 
 Run on `ubuntu-latest` against `Visxoz/Lily-ios` at `36221093f07f0f1d97b1bba52baf3bfa2191c268`:
@@ -105,9 +125,10 @@ on the simulator the package targets, through the package's own `-Package` schem
 
 ## Open, and why
 
-1. **No successful build yet.** The two errors the second build named are fixed, and the run carrying the fix is
-   the one that says whether the app links. Until it does, the design's views are not known to compile against
-   `36221093f07f`.
+1. **No successful build yet.** The two errors the second build named are fixed, the bridge's `LyricCard` defect is
+   fixed, and the run carrying them is the one that says whether the app links. Until it does, the design's views
+   are not known to compile against `36221093f07f`. The last real compiler output was from `a1d0089`; every fix
+   since is reasoned from the sources at that commit, not from a compiler.
 2. **No simulator run, no capture, no frame timing.** The animations — the lyrics cascade, the springs, the marquee —
    are the design's code, but nothing has shown them on screen. A screenshot would not prove a spring; a frame
    sequence or a recording would.

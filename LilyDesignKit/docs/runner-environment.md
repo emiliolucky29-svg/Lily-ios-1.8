@@ -51,16 +51,36 @@ Three different causes, each with its own fix:
    (`group: lily-design-delivery-${{ inputs.commit || github.sha }}`, `lily-design-kit-${{ github.sha }}`), so no run
    can replace another, and `workflow_dispatch` with its `commit` input repeats a delivery for a commit already
    pushed without touching the branch.
-3. **Capacity of the image.** `xcode-27` is a smaller pool than `ubuntu-latest`, and a job can sit queued for a long
-   time before a runner is free — the first successful macOS run took 8 m 26 s of work after a long wait. There is
-   nothing in the workflow to fix for this one; it is waited out, and the Linux job exists so that the kit itself
-   never depends on it.
+3. **Capacity of the image, which turned out to be a host fault rather than a queue.** `xcode-27` is a smaller pool
+   than `ubuntu-latest`, and a job can sit queued for a long time before a runner is free — the first successful
+   macOS run took 8 m 26 s of work after a long wait. Since then the macOS arm64 jobs have been cancelled after
+   exactly 15 minutes with `The job was not acquired by Runner of type hosted even after multiple attempts`, which
+   `actions/runner-images#15291` documents: *"In these jobs a macOS arm64 machine is assigned but never comes online,
+   so the job is re-queued and cancelled after 15 minutes. Your `timeout-minutes` doesn't cause this. It's
+   intermittent on the hosting side and not caused by the image… Until it's fixed, re-running the cancelled job
+   usually gets a working machine."* Other projects in that thread report needing up to seven attempts. Nothing in
+   the workflow causes or fixes it; a longer `timeout-minutes` does not help, because no step ever starts.
+
+## What was done about the acquisition failures
+
+Two things, both of them about not spending a machine on the wrong work:
+
+- **A workflow that only makes the IPA.** `lily-ipa-fast.yml` does the nine things a file needs and nothing else —
+  extract, adapt, pack, install, verify, compile, package, validate, publish — so a runner that is acquired is
+  spent on the file rather than on the kit's tests, the official tests, the lint and the ZIP gate. Those stay in
+  `lily-design-delivery.yml`, which is now started by hand, so a push no longer queues two macOS jobs for one
+  machine.
+- **Re-running, not re-committing.** The documented recovery is to re-run the cancelled job. A new commit would make
+  a new run, and a new run does not get a machine any sooner; the commit also stays the same, so a re-run builds
+  exactly the sources the first attempt would have.
 
 ## What runs where, and why
 
 | Job | Runner | What it does | Why there |
 |---|---|---|---|
 | kit checks | `ubuntu-latest` | extract, adapt, rename audit, installer tests, plan, install, verify, second install, inventory, pack, publish, and the same kit on v1.0.7 | none of it needs Xcode, and it finishes in about half a minute |
-| delivery | `xcode-27` | takes that ZIP, installs it, tests, lints, builds, packages the IPA, and gates it by building the same ZIP in a second clean checkout | only a Mac with Xcode 27.2 can compile this app |
+| IPA | `xcode-27` | extract, adapt, pack, install the ZIP, verify, compile Release for iphoneos with the official `scripts/build-ipa.sh`, package, validate, publish | only a Mac with Xcode 27.2 can compile this app |
+| delivery | `xcode-27` | the kit's own tests, the official tests, the lint, the build, the IPA, and the ZIP gate in a second clean checkout | the same, and it is the fuller gate a release needs |
 
 The kit is published by the Linux job, so a kit exists whether or not a Mac is free.
+
