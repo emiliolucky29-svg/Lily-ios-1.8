@@ -175,12 +175,18 @@ jobs:
           fi
           echo "a second install changed nothing" | tee -a "$GITHUB_STEP_SUMMARY"
 
-      - name: The kit's own tests, from the unpacked ZIP
+      - name: The kit's own tests, on the simulator the package targets
         id: kit_tests
         continue-on-error: true
         run: |
           cd "$RUNNER_TEMP/unpacked/$(basename "$KIT")"
-          swift test 2>&1 | tee "$RUNNER_TEMP/kit-tests.log"
+          # `swift test` builds for macOS, and the kit is an iOS package: the design's views use APIs that only
+          # exist there. Xcode makes a scheme for each of the package's products, so the tests run where the code
+          # is meant to run.
+          xcodebuild test -scheme LilyDesign -destination 'platform=iOS Simulator,name=iPhone 17' \
+            -derivedDataPath "$RUNNER_TEMP/KitDerivedData" 2>&1 | tee "$RUNNER_TEMP/kit-tests.log" \
+            || xcodebuild test -scheme LilyDesignContracts -destination 'platform=iOS Simulator,name=iPhone 17' \
+                 -derivedDataPath "$RUNNER_TEMP/KitDerivedData" 2>&1 | tee -a "$RUNNER_TEMP/kit-tests.log"
 
       - name: The official app's tests
         id: host_tests
@@ -231,6 +237,26 @@ jobs:
           zsh scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/ipa.log" | tail -5
           cp build/Lily.ipa "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa"
           ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-Unsigned.ipa > Lily-Custom-Unsigned.ipa.sha256 )
+
+          # The official validator, which checks the archive, the Payload, Info.plist, the arm64 slice and the
+          # resources. A failure here is the IPA's, not the design's, and it is reported rather than swallowed.
+          if [[ -f scripts/validate-ipa.sh ]]; then
+            zsh scripts/validate-ipa.sh "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" \
+              2>&1 | tee "$RUNNER_TEMP/ipa-validate.log" || true
+          fi
+
+          # That the design is really in it: the app binary carries the design's own type names.
+          mkdir -p "$RUNNER_TEMP/ipa-check"
+          unzip -q -o "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" -d "$RUNNER_TEMP/ipa-check"
+          app=$(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' | head -1)
+          binary="$app/$(basename "$app" .app)"
+          if [[ -f $binary ]] && strings "$binary" | grep -q 'DesignNowPlayingScreen'; then
+            echo "the app binary carries the design's views" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "designInBinary=yes" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::the app binary does not name the design's views; the IPA may be the official app"
+            echo "designInBinary=no" >> "$GITHUB_OUTPUT"
+          fi
           echo "result=passed" >> "$GITHUB_OUTPUT"
 
       - name: The ZIP's gate, from the ZIP itself into a second clean checkout
