@@ -127,14 +127,18 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          # The same kit, not a second one packed here: the Linux job already packed this commit's sources and
-          # published them, and the build has to be the build of that ZIP. Its artifact is fetched by name.
+          # The same kit, not a second one packed here: the Linux job already packed this commit's sources, and the
+          # build has to be the build of that ZIP. Its artifact is found by the commit it ran for.
           mkdir -p "$RUNNER_TEMP/from-linux"
-          if gh run download --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
-               --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-linux" 2>/dev/null \
+          linux_run=$(gh run list --repo "$GITHUB_REPOSITORY" --commit "$GITHUB_SHA" \
+            --workflow lily-design-kit-checks.yml --status success --limit 1 \
+            --json databaseId -q '.[0].databaseId' 2>/dev/null || true)
+          if [[ -n ${linux_run:-} && $linux_run != null ]] \
+             && gh run download "$linux_run" --repo "$GITHUB_REPOSITORY" \
+                  --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-linux" 2>/dev/null \
              && [[ -s $RUNNER_TEMP/from-linux/LilyDesignKit-source.zip ]]; then
             cp "$RUNNER_TEMP/from-linux/LilyDesignKit-source.zip" "$RUNNER_TEMP/LilyDesignKit-source.zip"
-            echo "source=the Linux job's artifact for this commit" | tee -a "$GITHUB_STEP_SUMMARY"
+            echo "source=the Linux job's artifact from run $linux_run" | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "the Linux job's artifact is not there yet; packing the same sources here" | tee -a "$GITHUB_STEP_SUMMARY"
             bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \

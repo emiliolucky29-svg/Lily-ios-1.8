@@ -9,59 +9,89 @@ views are read once, from our own commit, and never retyped.
 LilyDesignKit/
   Package.swift                 LilyDesignContracts and LilyDesign, with no dependency on Lily
   Sources/                      the contracts (values, actions) and the design's model and colours
-  Overlay/App/Sources/          our views, byte for byte from the checkpoint
-  Integration/LilyHostAdapter/  the bridge compiled inside the app target
-  Integration/patches/          the one-line page-screen patch, as a record
+  Overlay/App/Sources/          our views, byte for byte from the checkpoint, 91 files
+  Adapted/App/Sources/          the same files after the mechanical rename, with a report of every change
+  Integration/LilyHostAdapter/  the adapter compiled inside the app target
+  Integration/composition.json  the 8 anchors in 2 official files, each with the text it expects
+  Integration/exclusions.json   the design's files the install must not write, and why
+  Integration/profiles.json     corrections for host changes the design cannot know, and why
   manifest/files.tsv            what is extracted, and what is only named
-  scripts/                      extract, adapt, install, verify, inventory, package, report
+  scripts/                      extract, adapt, install, verify, inventory, package, publish, build
+  tests/installer/              the checks that must fail when they should
   docs/                         architecture, integration points, coverage, verification, this guide
   LICENSE, NOTICE               GPL-3.0, and what was taken and from where
 ```
 
-## Into a fresh official checkout, by hand
+## Into a fresh official checkout, with one command
 
 ```sh
 git clone https://github.com/Visxoz/Lily-ios.git Lily-official
-cd Lily-official && git checkout <the version you want>
+cd Lily-official && git checkout <the exact commit>
 
-# 1. The design, from its own commit. Needs the custom repository, or its commit in this one.
-bash LilyDesignKit/scripts/extract-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
-
-# 2. What will be replaced and what will be added, before anything is written.
-bash LilyDesignKit/scripts/inventory-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
-
-# 3. In, with the one adaptation. --dry-run first, if you like.
-bash LilyDesignKit/scripts/install-lily-design.sh --host . --dry-run
-bash LilyDesignKit/scripts/install-lily-design.sh --host .
+bash ../LilyDesignKit/scripts/build-custom-lily.sh --upstream-ref <the exact commit>
 ```
 
-The installer refuses a dirty checkout, a missing anchor, or a project that no longer compiles `App/` as a
-synchronized group. It never removes a directory, and it writes `.lilydesign/install-report.json` naming every official
-file it replaced and that file's official SHA-256.
+It clones, checks the host's shape, adapts, plans, installs, verifies, installs again, runs the tests, lints, builds
+and packages the IPA, and writes `build-info.json` with what passed and with which toolchain. `--no-build` stops
+before the build, which is what runs anywhere without Xcode.
+
+## By hand, step by step
+
+```sh
+bash LilyDesignKit/scripts/adapt-lily-design.sh
+bash LilyDesignKit/scripts/install-lily-design.sh --host . --dry-run
+bash LilyDesignKit/scripts/install-lily-design.sh --host .
+bash LilyDesignKit/scripts/verify-lily-design.sh --host .
+```
+
+The installer refuses a dirty checkout, a path it would collide with, an anchor that is not there exactly as often as
+the kit says, a project that no longer compiles `App/` as a synchronized group, and a kit whose files do not match its
+own manifest. It writes `.lilydesign/install-report.json` naming every file it added, every official file it edited,
+and every profile it applied.
+
+**It never replaces an official file.** The design's files go under `App/Sources/LilyDesign/`, with the design's own
+type names and file names, and the only official files written are the eight anchors' two.
 
 ## Without a Mac
 
-`.github/workflows/build-lily-design.yml` does the whole of it on a runner: clone, extract, verify, adapt, inventory,
-install, lint, test, build, package, and publish the kit's ZIP and an unsigned IPA as artifacts. Start it from
-**Actions ▸ Build Custom Lily ▸ Run workflow** with the official ref and the design ref.
+Two workflows, separate on purpose:
+
+- `.github/workflows/lily-design-kit-checks.yml` (Linux, about 30 s): extract, adapt, the rename audit, the installer's
+  checks, the plan against a real checkout, install, verify, second install, the inventory of all 91 files, pack,
+  publish. It needs no Xcode, so the kit is downloadable whatever the Mac queue does. It also tries the same kit on
+  `v1.0.7`.
+- `.github/workflows/lily-design-delivery.yml` (macOS, `xcode-27`): takes the ZIP the Linux job packed for the same
+  commit, installs from it, builds, packages the IPA, and gates the result by installing the same ZIP into a second
+  clean checkout and building that.
 
 ## What to change when an official version moves
 
 | Symptom | What to do |
 |---|---|
-| the installer says the anchor is gone | the player or the page screen moved. Read `docs/integration-points.md`, adapt the one line, and update the patch in `Integration/patches/`. |
-| the installer says the project no longer uses a synchronized group | the overlay's files must be added to the target by hand, or the project's group structure copied. |
+| `… has N of 'X', and the kit expects M` | the anchor moved. Read the new file, update `Integration/composition.json`, and say why in its `why`. |
+| `the host does not declare X` | the host renamed or removed a member the design calls. Add an edit to `Integration/profiles.json`, with the text it replaces and the reason. |
 | the build fails in the adapter | a host type moved. Fix it in `Integration/LilyHostAdapter`, not in a view. |
-| the build fails in one of our views | the host API that view reads changed. The smallest edit that makes it compile is allowed; record it in `docs/integration-points.md` with its reason. A rewrite to make an error go away is not. |
-| it builds, but an official feature is unreachable | a capability the design's screen does not draw. Add it to `docs/feature-coverage.json` as `hostOnly` or, better, wire it, and say which. |
+| the build fails in one of our views | the host API that view reads changed. The smallest edit that makes it compile is allowed, in a profile or the adapter — never in `Overlay/`, which is the checkpoint's bytes. A rewrite to make an error go away is not. |
+| `Multiple commands produce …/X.stringsdata` | two source files share a base name in one target. The design's files are prefixed for exactly this; a new collision needs a new name. |
+| it builds, but an official feature is unreachable | a capability the design's screen does not draw. Record it in `docs/feature-coverage.json` as `hostOnly`, or wire it through its official screen and say which. |
 
 ## What is deliberately not automated
 
 The decision that a new official capability is covered, blocked or not applicable. A compiler cannot see a feature that
-exists in the host and nowhere in the design, which is why `feature-coverage.json` is reviewed by hand on every update
-and why `Tests/LilyDesignTests` fails if a surface records no gaps at all.
+exists in the host and nowhere in the design, which is why `feature-coverage.json` is reviewed on every update.
 
 ## Versioning
 
-The kit versions on its own (`docs/compatibility.json`). A change to the contracts bumps `contractsVersion`. The host
-commit it was tested against is recorded beside it, because a version number alone does not say what it was built with.
+The kit versions on its own (`docs/compatibility.json`). The host commit it was tested against is recorded beside it,
+with what each step returned, because a version number alone does not say what it was built with.
+
+## Asking for an update, from the iPhone
+
+Open a chat in a FreeMilk project that holds this repository, attach the kit's ZIP if it is not already there, and say:
+
+> Aquí tienes LilyDesignKit. Instálalo sobre la última versión oficial de Lily-ios
+> (https://github.com/Visxoz/Lily-ios), conserva mi diseño tal cual y no sobrescribas ningún archivo
+> oficial. Si algo del host ha cambiado, corrígelo dentro del kit —perfiles, adaptador o puntos de
+> composición— y no en mi Overlay. Compila, pruébalo y dame el ZIP final, el IPA unsigned y sus SHA-256.
+
+That is the whole request. The agent has the kit's scripts, its docs and its checks; nothing else is needed from you.

@@ -281,7 +281,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/from-kit" "$RUNNER_TEMP/unpacked"
-          gh run download --repo "$GITHUB_REPOSITORY" --run-id "$GITHUB_RUN_ID" \
+          # The run id is positional, not a flag.
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
             --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-kit"
           cp "$RUNNER_TEMP/from-kit/LilyDesignKit-source.zip" "$RUNNER_TEMP/kit.zip"
           sha=$(shasum -a 256 "$RUNNER_TEMP/kit.zip" | cut -d' ' -f1)
