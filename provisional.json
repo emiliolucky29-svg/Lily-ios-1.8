@@ -1,16 +1,30 @@
 {
-  "at": "2026-12-08T17:17:25Z",
-  "run": "https://github.com/emiliolucky29-svg/Lily-ios-1.8/actions/runs/48116395147",
+  "at": "2026-12-08T17:22:06Z",
+  "run": "https://github.com/emiliolucky29-svg/Lily-ios-1.8/actions/runs/48117202987",
   "upstream": "36221093f07f0f1d97b1bba52baf3bfa2191c268",
-  "kitCommit": "93cd055c3b1c3dcd24bfc62b7e015ae173d1c77d",
+  "kitCommit": "c6b22307b346ddc7fee2399d914bc6d131424575",
   "kind": "provisional",
   "kit": {
-    "url": "",
-    "sha256": "",
-    "bytes": 0,
-    "verifiedByDownload": false,
+    "url": "https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/c6b22307b346/LilyDesignKit-source.zip",
+    "sha256": "864b91805dc9d666d155a6cb9196484fa59f775acd16fcdb1e7fdba50701259c",
+    "bytes": 590152,
+    "verifiedByDownload": true,
     "compiled": false
   },
-  "installPlan": {},
-  "inventory": {}
+  "installPlan": {
+    "counts": {
+      "added": 90,
+      "edited": 2,
+      "replaced": 0,
+      "notInstalled": 0
+    },
+    "notInstalled": 0
+  },
+  "inventory": {
+    "extracted": 91,
+    "adapted": 89,
+    "installed": 89,
+    "notInstalled": 2,
+    "addedByAdapter": 1
+  }
 }
