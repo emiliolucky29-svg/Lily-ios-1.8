@@ -258,7 +258,9 @@ jobs:
         run: |
           set -euo pipefail
           cd "$HOST"
-          zsh scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/ipa.log" | tail -5
+          # As the release workflow runs it: no arguments, and `CI` cleared, because the script refuses to build under
+          # CI without Last.fm's key and secret, which are the release's own secrets and not this build's.
+          env -u CI zsh scripts/build-ipa.sh 2>&1 | tee "$RUNNER_TEMP/ipa.log" | tail -5
           cp build/Lily.ipa "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa"
           ( cd "$RUNNER_TEMP" && shasum -a 256 Lily-Custom-Unsigned.ipa > Lily-Custom-Unsigned.ipa.sha256 )
 

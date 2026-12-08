@@ -31,7 +31,11 @@ PAGE_MODEL_MEMBERS = [
     "page", "phase", "pinned", "step", "replacements", "dragged", "shelvesToCome",
 ]
 
-# What the design's PageModel declared beside the class, and the host's own copy still does.
+# What the design's PageModel declared beside the class, and the host's own copy still does. `listsAlbums` is
+# deliberately not here: v1.0.8's PageModel replaced it with `sortsLibrary` and `LibraryList`, and the design's page
+# screen still reads it, so it is declared in the adapter — `Integration/LilyHostAdapter/LilyDesignBridge.swift` —
+# where a second declaration beside a host one would not compile. Requiring it of the host would fail the audit on
+# the version this is built on; requiring it to be absent would fail it on a version that has it again.
 ROUTE_MEMBERS = ["listsPlaylists", "showsPinBadges", "pagesOnScroll"]
 
 FUNCTION = re.compile(r"\bfunc\s+([A-Za-z_][A-Za-z0-9_]*)")

@@ -35,10 +35,12 @@ extension AppModel {
 
 /// Follows the playing artwork and keeps the design's colours for it.
 ///
-/// One computation per song, off the main actor, from the image `LyricCard.artwork` already returns: that reads
-/// `ImagePipeline`'s cache, so this is a lookup rather than a second decode, and `DesignArtworkColours.of(_:)` runs
-/// the host's own `ArtworkPalette.colours` and `ArtworkPalette.atmosphere` over it. The vivid colour and the mesh
-/// are therefore the same values the host's `ArtworkColours` holds for that song, and the atmosphere is the
+/// One computation per song, off the main actor, from the same decode the host's own colours come from:
+/// `LyricCard.artwork(_:)` is the host's own lookup — any copy already in memory at the small edge, else a fetch at
+/// `ImagePipeline.smallEdge`, which is the very key `AppModel.followArtwork(of:)` asks for — so this is a cache hit
+/// rather than a second download. `DesignArtworkColours.of(_:)` then runs the host's own `ArtworkPalette.colours` and
+/// `ArtworkPalette.atmosphere` over that same image. The vivid colour and the mesh are therefore the same values the
+/// host's `ArtworkColours` holds for that song, from the same pixels at the same size, and the atmosphere is the
 /// design's, computed by the same public API the design's own file calls.
 ///
 /// What it is doing is a state, not a guess: an artwork is wanted, being fetched, computed, or known to be
@@ -122,12 +124,14 @@ final class DesignArtworkStore {
 extension Route {
     /// Whether this route lists albums, for the design's page view to reorder them by artist.
     ///
-    /// The design declared this beside its own `PageModel`, which is not installed: the host builds one
-    /// `PageModel` per screen and the design's views read it, so the design's older copy is not in the
-    /// build. The three members it declared that the host also has — `listsPlaylists`, `showsPinBadges`
-    /// and `pagesOnScroll` — come from the host's own `PageModel.swift`. This one the host has never
-    /// had, and the design's `PageScreen` reads it, so it is declared here: the design's own definition,
-    /// unchanged, in the adapter rather than in a second model.
+    /// The design declared this beside its own `PageModel`, which is not installed: the host builds one `PageModel`
+    /// per screen and the design's views read it, so the design's older copy is not in the build. The three members
+    /// it declared that the host also has — `listsPlaylists`, `showsPinBadges` and `pagesOnScroll` — come from the
+    /// host's own `PageModel.swift`, which this release also gives `sortsLibrary`, `listsUploads` and the rest. This
+    /// one the host does not have: v1.0.8's `PageModel.swift` replaced it with `sortsLibrary` and `LibraryList`, and
+    /// the design's `PageScreen` reads it, so it is declared here — the design's own definition, unchanged, in the
+    /// adapter rather than in a second model. Declaring it here is not a redeclaration, which is why
+    /// `scripts/lib/host_equivalence_audit.py` does not require it of the host and does not require it to be absent.
     var listsAlbums: Bool { self == .library || self == .libraryAlbums }
 }
 

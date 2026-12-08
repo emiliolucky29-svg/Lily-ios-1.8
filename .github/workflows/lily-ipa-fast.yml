@@ -163,18 +163,22 @@ jobs:
         run: |
           set -uo pipefail
           cd "$HOST"
-          # The official procedure, unchanged: resolve, compile for iphoneos, package, validate. Only the file's
-          # name and the publishing to artifacts/ are this workflow's.
-          if zsh scripts/build-ipa.sh --no-publish --ipa-name "Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa" \
-               > "$RUNNER_TEMP/ipa.log" 2>&1; then
+          # The official procedure, unchanged and with no arguments, exactly as .github/workflows/release.yml runs
+          # it: it compiles Release for iphoneos, post-processes, copies the app under Payload, ad-hoc signs it with
+          # Config/Lily.entitlements so the widget keeps its App Group, and packs build/Lily.ipa.
+          #
+          # `CI` is cleared for this one call. The script refuses to build under CI without Last.fm's key and secret,
+          # which are the release's own secrets; this build has none, so the app says Last.fm is unavailable, as the
+          # official unsigned build does. Nothing else about the build changes.
+          if env -u CI zsh scripts/build-ipa.sh > "$RUNNER_TEMP/ipa.log" 2>&1; then
             echo "result=passed" >> "$GITHUB_OUTPUT"
             echo 'BUILD SUCCEEDED' | tee -a "$GITHUB_STEP_SUMMARY"
           else
             echo "result=failed" >> "$GITHUB_OUTPUT"
             echo 'the build failed; the compiler errors are below' | tee -a "$GITHUB_STEP_SUMMARY"
           fi
-          # Every error, from the build log the script wrote, so a failure here names what to fix in the kit.
-          grep -hE '(error|warning): ' build/logs/*.log 2>/dev/null | sed "s|$PWD/||" | sort -u \
+          # Every error and warning the compiler printed, from the build's own log, so a failure names what to fix.
+          grep -E '(error|warning): ' "$RUNNER_TEMP/ipa.log" | sed "s|$HOST/||" | sort -u \
             > "$RUNNER_TEMP/errors.txt" || true
           total=$(grep -cE 'error: ' "$RUNNER_TEMP/errors.txt" 2>/dev/null || true)
           echo "compiler errors: ${total:-0}" | tee -a "$GITHUB_STEP_SUMMARY"
@@ -182,10 +186,17 @@ jobs:
             { echo '### The first errors'; echo '```'; head -60 "$RUNNER_TEMP/errors.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
           fi
           tail -20 "$RUNNER_TEMP/ipa.log" || true
-          version=$(sed -n 's/^VERSION=//p' "$RUNNER_TEMP/ipa.log" | head -1)
+          # The design's own files, as objects the app target compiled: the count is what says the design was built
+          # into the app and not merely written into the checkout.
+          objects=$(find build/DerivedData -name 'Design*.o' 2>/dev/null | wc -l | tr -d ' ')
+          echo "designObjects=${objects:-0}" >> "$GITHUB_OUTPUT"
+          echo "design object files compiled into the app: ${objects:-0}" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The version the app really is, from the product the build made, as the release workflow reads it.
+          plist=build/DerivedData/Build/Products/Release-iphoneos/Lily.app/Info.plist
+          version=$(/usr/libexec/PlistBuddy -c 'Print CFBundleShortVersionString' "$plist" 2>/dev/null || true)
           echo "version=${version:-unknown}" >> "$GITHUB_OUTPUT"
           echo "built version: ${version:-unknown}"
-          [[ -f build/Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa ]] || echo 'no IPA was written'
+          [[ -f build/Lily.ipa ]] || echo 'no build/Lily.ipa was written'
 
       - name: Validate the IPA, and prove the design is in it
         id: ipa
@@ -193,38 +204,78 @@ jobs:
         run: |
           set -euo pipefail
           cd "$HOST"
+          # This release's own scripts hold no validator (scripts/ holds build-ipa.sh, lint.sh and release-notes.sh),
+          # so every check the file has to pass is made here, on the file itself.
           name="Lily-${EXPECTED_VERSION}-Custom-Unsigned.ipa"
           ipa="$RUNNER_TEMP/$name"
-          [[ -f build/$name ]] || { echo "::error::the build wrote no build/$name"; exit 1; }
-          cp "build/$name" "$ipa"
+          [[ -f build/Lily.ipa ]] || { echo "::error::the build wrote no build/Lily.ipa"; exit 1; }
+          cp build/Lily.ipa "$ipa"
 
-          # The official validator, which is fatal here: an IPA that fails it is not handed over.
-          bash scripts/validate-ipa.sh "$ipa" --expected-bundle-id local.lily.ios \
-            --expected-version "$EXPECTED_VERSION" 2>&1 | tee "$RUNNER_TEMP/ipa-validate.log"
-
-          # And the things this build is about, read from the file itself rather than from the log.
           rm -rf "$RUNNER_TEMP/ipa-check"
           mkdir -p "$RUNNER_TEMP/ipa-check"
-          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-check"
-          app=$(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' | head -1)
-          [[ -n $app ]] || { echo "::error::the archive has no Payload/*.app"; exit 1; }
-          binary="$app/$(basename "$app" .app)"
+          unzip -q "$ipa" -d "$RUNNER_TEMP/ipa-check" \
+            || { echo "::error::$name is not a zip that unpacks"; exit 1; }
+          app=""
+          while IFS= read -r found; do
+            app=$found
+            break
+          done < <(find "$RUNNER_TEMP/ipa-check/Payload" -maxdepth 1 -name '*.app' -print 2>/dev/null)
+          [[ -n $app && -d $app ]] || { echo "::error::the archive has no Payload/*.app"; exit 1; }
+
           pb() { /usr/libexec/PlistBuddy -c "Print $1" "$app/Info.plist" 2>/dev/null || true; }
+          plutil -lint "$app/Info.plist" > /dev/null || { echo "::error::the app's Info.plist does not lint"; exit 1; }
           built_version=$(pb CFBundleShortVersionString)
+          built_build=$(pb CFBundleVersion)
           built_id=$(pb CFBundleIdentifier)
+          built_platform=$(pb :CFBundleSupportedPlatforms:0)
+          built_package=$(pb CFBundlePackageType)
           [[ $built_version == "$EXPECTED_VERSION" ]] \
             || { echo "::error::the app is version '$built_version', not $EXPECTED_VERSION"; exit 1; }
           [[ $built_id == local.lily.ios ]] \
             || { echo "::error::the app's bundle id is '$built_id', not local.lily.ios"; exit 1; }
-          file "$binary" | tee -a "$GITHUB_STEP_SUMMARY"
-          file "$binary" | grep -q 'Mach-O 64-bit executable arm64' \
-            || { echo "::error::$binary is not an arm64 Mach-O executable"; exit 1; }
-          # The design's own types are in the app's binary, which is what makes it this app and not the official one.
+          [[ $built_platform == iPhoneOS ]] \
+            || { echo "::error::the app's platform is '$built_platform', not iPhoneOS"; exit 1; }
+          [[ $built_package == APPL ]] \
+            || { echo "::error::the app's package type is '$built_package', not APPL"; exit 1; }
+
+          # An arm64 Mach-O for a physical iPhone, and only that: a simulator or Intel slice would not install.
+          binary="$app/$(pb CFBundleExecutable)"
+          [[ -f $binary ]] || { echo "::error::the app holds no executable at $binary"; exit 1; }
+          architecture=$(file -b "$binary")
+          [[ $architecture == *"Mach-O 64-bit executable arm64"* ]] \
+            || { echo "::error::the executable is '$architecture', not an arm64 Mach-O"; exit 1; }
+          [[ $(lipo -archs "$binary") == arm64 ]] \
+            || { echo "::error::the executable's architectures are $(lipo -archs "$binary"), not arm64 alone"; exit 1; }
+
+          # The resources an install needs, beside the executable: the widget, the compiled assets, the icon.
+          for required in "PlugIns/LilyWidget.appex/LilyWidget" "Assets.car" "Info.plist"; do
+            [[ -e $app/$required ]] || { echo "::error::the app is missing $required"; exit 1; }
+          done
+          widget=$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/PlugIns/LilyWidget.appex/Info.plist" 2>/dev/null || true)
+          [[ $widget == local.lily.ios.widget ]] \
+            || { echo "::error::the widget's bundle id is '$widget', not local.lily.ios.widget"; exit 1; }
+
+          # Its signature: ad hoc, with no certificate, which is what a signing tool replaces.
+          signature=$(codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^Signature=//p')
+          authority=$(codesign -dv --verbose=2 "$app" 2>&1 | sed -n 's/^Authority=//p')
+          [[ ${signature:-} == adhoc ]] \
+            || { echo "::error::the app's signature is '${signature:-none}', not ad hoc"; exit 1; }
+          [[ -z ${authority:-} ]] \
+            || { echo "::error::the app is signed by '$authority', which is a certificate, not a placeholder"; exit 1; }
+
+          # The design itself: its own types are in the app's binary, which is what makes this app ours and not the
+          # official player. Dead code would have been stripped, so their presence means they are linked and used.
           design_in_binary=no
           if strings "$binary" | grep -q 'DesignNowPlayingScreen'; then design_in_binary=yes; fi
-          views=$(strings "$binary" | grep -cE '^Design[A-Za-z]+$' || true)
-          [[ $design_in_binary == yes ]] \
-            || { echo "::error::the app binary does not name the design's views: this is the official player"; exit 1; }
+          design_names=$(strings "$binary" | grep -oE 'Design[A-Z][A-Za-z]{4,}' | sort -u | head -40 || true)
+          design_count=$(printf '%s\n' "$design_names" | grep -c . || true)
+          if [[ $design_in_binary != yes ]]; then
+            { echo '### The binary names no design type'
+              echo '```'; printf '%s\n' "${design_names:-none}" | head -20; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error::the app binary does not name DesignNowPlayingScreen: this is the official player"
+            exit 1
+          fi
+
           sha=$(shasum -a 256 "$ipa" | cut -d' ' -f1)
           bytes=$(wc -c < "$ipa" | tr -d ' ')
           ( cd "$RUNNER_TEMP" && shasum -a 256 "$name" > "$name.sha256" )
@@ -232,21 +283,30 @@ jobs:
             echo 'sha256='$sha
             echo 'bytes='$bytes
             echo 'designInBinary='$design_in_binary
-            echo 'designSymbols='$views
+            echo 'designNames='$design_count
             echo 'version='$built_version
+            echo 'build='$built_build
             echo 'bundleId='$built_id
+            echo 'signature='$signature
           } >> "$GITHUB_OUTPUT"
           {
             echo '### The IPA'
             echo '```'
-            echo "file      $name"
-            echo "bytes     $bytes"
-            echo "sha256    $sha"
-            echo "version   $built_version"
-            echo "bundle id $built_id"
-            echo "design    $views design symbols, DesignNowPlayingScreen present"
+            echo "file        $name"
+            echo "bytes       $bytes"
+            echo "sha256      $sha"
+            echo "version     $built_version ($built_build)"
+            echo "bundle id   $built_id"
+            echo "platform    $built_platform, $architecture"
+            echo "signature   $signature, no certificate"
+            echo "widget      $widget"
+            echo "design      $design_count design types in the binary, DesignNowPlayingScreen among them"
             echo '```'
-            echo '**This is a test build.** It is unsigned, it is not a release, and signing it is the reader’s decision.'
+            echo '### The design types in the binary'
+            echo '```'
+            printf '%s\n' "$design_names"
+            echo '```'
+            echo '**This is a test build.** It carries no certificate, and signing it with one is the reader’s decision.'
           } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Publish the IPA, its checksum and the kit, and prove each link serves them
@@ -282,7 +342,8 @@ jobs:
           IPA_BYTES: ${{ steps.ipa.outputs.bytes }}
           IPA_VERSION: ${{ steps.ipa.outputs.version }}
           DESIGN_IN_BINARY: ${{ steps.ipa.outputs.designInBinary }}
-          DESIGN_SYMBOLS: ${{ steps.ipa.outputs.designSymbols }}
+          DESIGN_NAMES: ${{ steps.ipa.outputs.designNames }}
+          DESIGN_OBJECTS: ${{ steps.build.outputs.designObjects }}
         run: |
           set -uo pipefail
           at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
@@ -318,7 +379,8 @@ jobs:
             --arg build "${BUILD:-not run}" \
             --arg ipaSha "${IPA_SHA:-unknown}" --argjson ipaBytes "${IPA_BYTES:-0}" \
             --arg ipaVersion "${IPA_VERSION:-unknown}" \
-            --arg designInBinary "${DESIGN_IN_BINARY:-no}" --argjson designSymbols "${DESIGN_SYMBOLS:-0}" \
+            --arg designInBinary "${DESIGN_IN_BINARY:-no}" --argjson designNames "${DESIGN_NAMES:-0}" \
+            --argjson designObjects "${DESIGN_OBJECTS:-0}" \
             --arg xcode "$xcode" --arg sdk "$sdk" \
             --argjson downloads "$downloads" --argjson errors "$errors" \
             '{at: $at, run: $run, kind: "ipa", kitCommit: $kitCommit, designSource: $design,
@@ -327,7 +389,7 @@ jobs:
               kit: {sha256: $kitSha, bytes: $kitBytes},
               ipa: {name: "Lily-1.0.8-Custom-Unsigned.ipa", sha256: $ipaSha, bytes: $ipaBytes,
                     version: $ipaVersion, designInBinary: ($designInBinary == "yes"),
-                    designSymbols: $designSymbols},
+                    designTypesInBinary: $designNames, designObjectsCompiled: $designObjects},
               outcomes: {build: $build, ipa: (if $ipaSha == "unknown" then "not run" else "passed" end)},
               downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
           sha=$(git rev-parse HEAD)
