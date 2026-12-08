@@ -89,6 +89,29 @@ except Exception:
     pass' 2>/dev/null || true)
 [[ -n $url ]] && try tmpfiles "$url" && exit 0
 
+# The repository itself, as the last resort: a branch of its own, whose file raw.githubusercontent.com serves to
+# anyone, with no account and no sign-in. Only the kit's own files go there — never a credential, a cookie or
+# anything about an account — and the branch is force-pushed, so it holds one delivery at a time.
+if [[ -n ${PUBLISH_GIT_REMOTE:-} && -n ${PUBLISH_GIT_RAW:-} && -n ${PUBLISH_GIT_BRANCH:-} ]]; then
+    scratch=$(mktemp -d)
+    name=$(basename "$file")
+    mkdir -p "$scratch/$(dirname "${PUBLISH_GIT_PATH:-$name}")"
+    cp "$file" "$scratch/${PUBLISH_GIT_PATH:-$name}"
+    if ( cd "$scratch" \
+         && git init --quiet \
+         && git config user.name "Lily design kit" \
+         && git config user.email "noreply@github.com" \
+         && git add -A \
+         && git commit --quiet -m "The kit, for $label" \
+         && git push --quiet --force "$PUBLISH_GIT_REMOTE" "HEAD:refs/heads/$PUBLISH_GIT_BRANCH" ); then
+        url="$PUBLISH_GIT_RAW/$PUBLISH_GIT_BRANCH/${PUBLISH_GIT_PATH:-$name}"
+        rm -rf "$scratch"
+        try git "$url" && exit 0
+    fi
+    rm -rf "$scratch"
+    echo "publish-file: the repository branch could not take it" >&2
+fi
+
 echo "DOWNLOAD_${label}_STATUS=upload-failed"
 echo "DOWNLOAD_${label}_SHA256=$sha"
 echo "DOWNLOAD_${label}_BYTES=$size"

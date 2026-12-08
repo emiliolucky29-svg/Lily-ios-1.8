@@ -175,6 +175,13 @@ jobs:
 
       - name: Publish the kit, and prove the link serves it
         id: publish
+        env:
+          # The last resort: a branch of this repository, whose file raw.githubusercontent.com serves with no
+          # account. The token goes in the push URL and is never printed.
+          PUBLISH_GIT_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+          PUBLISH_GIT_RAW: https://raw.githubusercontent.com/${{ github.repository }}
+          PUBLISH_GIT_BRANCH: lilydesign-files
+          PUBLISH_GIT_PATH: LilyDesignKit-source.zip
         run: |
           set -euo pipefail
           # The hosts are tried in turn, and each candidate is downloaded again and compared before its link is
@@ -231,7 +238,8 @@ jobs:
             --arg bytes "${{ steps.publish.outputs.KIT_BYTES }}" \
             --argjson plan "$plan" --argjson inventory "$inventory" \
             '{at: $at, run: $run, upstream: $upstream, kind: "provisional",
-              kit: {url: $url, sha256: $sha, bytes: ($bytes | tonumber?), verifiedByDownload: true, compiled: false},
+              kit: {url: $url, sha256: $sha, bytes: ($bytes | tonumber?),
+                    verifiedByDownload: ($url != ""), compiled: false},
               installPlan: $plan, inventory: $inventory}' > "$RUNNER_TEMP/record/provisional.json"
           cd "$RUNNER_TEMP/record"
           git init --quiet

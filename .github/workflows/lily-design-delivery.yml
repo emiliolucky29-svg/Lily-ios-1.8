@@ -289,16 +289,25 @@ jobs:
 
       - name: Publish the files to a temporary host, and prove each link serves them
         if: always()
+        env:
+          # The last resort, as in the Linux job: a branch of this repository, served by raw.githubusercontent.com
+          # with no account. The token is in the push URL and is never printed.
+          PUBLISH_GIT_REMOTE: https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git
+          PUBLISH_GIT_RAW: https://raw.githubusercontent.com/${{ github.repository }}
+          PUBLISH_GIT_BRANCH: lilydesign-files
         run: |
           set -euo pipefail
           # The same publisher the Linux job uses: each host in turn, and every candidate downloaded again and
           # compared before its link is printed.
+          publish() { # <file> <label> <name on the branch>
+            PUBLISH_GIT_PATH=$3 bash "$KIT/scripts/publish-file.sh" --file "$1" --label "$2"
+          }
           {
-            bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/LilyDesignKit-source.zip" --label KIT
-            bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" --label IPA
-            bash "$KIT/scripts/publish-file.sh" --file "$KIT/docs/extraction-manifest.json" --label MANIFEST
-            bash "$KIT/scripts/publish-file.sh" --file "$KIT/docs/adaptation-report.json" --label ADAPTATION
-            bash "$KIT/scripts/publish-file.sh" --file "$HOST/.lilydesign/install-report.json" --label INSTALL
+            publish "$RUNNER_TEMP/LilyDesignKit-source.zip" KIT LilyDesignKit-source.zip
+            publish "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" IPA Lily-Custom-Unsigned.ipa
+            publish "$KIT/docs/extraction-manifest.json" MANIFEST extraction-manifest.json
+            publish "$KIT/docs/adaptation-report.json" ADAPTATION adaptation-report.json
+            publish "$HOST/.lilydesign/install-report.json" INSTALL install-report.json
           } | tee "$RUNNER_TEMP/downloads.txt"
           { echo '### Downloads'; echo '```'; cat "$RUNNER_TEMP/downloads.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
