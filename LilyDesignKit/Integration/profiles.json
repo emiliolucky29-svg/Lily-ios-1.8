@@ -233,13 +233,13 @@
     },
     {
       "host": "default",
-      "id": "the-shelves-test-must-be-visible-to-the-page",
+      "id": "the-shelves-test-the-host-keeps-to-itself",
       "file": "Pages/PageContent.swift",
-      "find": "private extension Continuation {",
-      "replace": "extension Continuation {",
-      "count": 1,
-      "why": "The design declared `private extension Continuation`, which in Swift 6 makes `isShelves` fileprivate, and the page's body reads it from a closure the compiler treats as outside that access — 'isShelves is inaccessible due to fileprivate protection level', twice. The host's own PageContent.swift declares the very same test as a fileprivate extension of its own, so an internal one here collides with nothing; the test's body is the design's, character for character.",
-      "test": "the build compiles both reads; the member is the design's own text"
+      "find": "more.isShelves",
+      "replace": "more.designIsShelves",
+      "count": 2,
+      "why": "The design declared `private extension Continuation { var isShelves }`, which the adaptation removes like every other extension on a host type — `Continuation` is YTMCore's. The host declares `isShelves` itself, but privately, in its own PageContent.swift, so the design's two reads resolved to a member their file cannot see: 'isShelves is inaccessible due to fileprivate protection level', twice. `designIsShelves` is that same test, unchanged, on the adapter's side of the wall where both reads can reach it.",
+      "test": "the build compiles both reads; the test's body is the design's own"
     },
     {
       "host": "default",

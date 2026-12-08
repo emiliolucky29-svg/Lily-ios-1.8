@@ -147,6 +147,18 @@ extension Route {
 // `readable(rgb(h, min(s * 0.65, 0.32), 0.28 + l * 0.18), light: true)`, and the same `ArtworkPalette` helpers it
 // called, all of which the host still has. The regions are therefore the design's own values, not an approximation
 // of them. `Integration/profiles.json` points the design's one call at it.
+nonisolated extension Continuation {
+    /// Whether this is the Home feed's further shelves, which arrive a shelf at a time and fade in.
+    ///
+    /// The design declared this beside its own page content, as a private extension on `Continuation`; the adaptation
+    /// removes extensions on host types, and the host's own copy of this test is private to its PageContent.swift, so
+    /// the design's page could not reach it. This is the design's own test — `if case .shelves = self` — where both of
+    /// its reads can see it.
+    var designIsShelves: Bool {
+        if case .shelves = self { true } else { false }
+    }
+}
+
 nonisolated enum DesignAtmosphere {
     /// The nine regions, row by row from the top left.
     static func regions(of image: CGImage) -> [RGB] {
