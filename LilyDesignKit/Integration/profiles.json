@@ -90,7 +90,7 @@
       "count": 1,
       "why": "DesignHostEntries was added only to the signed-in lead, which quietly made Your files, Replay, Release Radar and the imports look like account features. The host does not treat them that way: Your files, Replay and the imports work signed out, and Release Radar reads what it can without an account. This is the same view in the signed-out lead, using the design's own cards and spacing, so the rows are there in both states and each row still opens the host's own screen.",
       "test": "the installer applies it once; the build compiles the view in both leads"
-    }
+    },
     {
       "host": "default",
       "id": "skeleton-bones-for-a-layout-the-design-never-drew",

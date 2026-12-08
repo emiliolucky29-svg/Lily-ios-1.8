@@ -389,6 +389,13 @@ jobs:
               }' "$RUNNER_TEMP/downloads.txt" \
               | sort | jq -Rsc 'split("\n") | map(select(length > 0) | split("\t") | {(.[0]): {url: .[1], sha256: .[2], status: .[3]}}) | add // {}')
           fi
+          kit_bytes=0
+          [[ -s $RUNNER_TEMP/LilyDesignKit-source.zip ]] && kit_bytes=$(wc -c < "$RUNNER_TEMP/LilyDesignKit-source.zip" | tr -d ' ')
+          ipa_bytes=0
+          [[ -s $RUNNER_TEMP/Lily-Custom-Unsigned.ipa ]] && ipa_bytes=$(wc -c < "$RUNNER_TEMP/Lily-Custom-Unsigned.ipa" | tr -d ' ')
+          xcode=$(xcodebuild -version | tr '\n' ' ' | sed 's/ *$//')
+          swift_version=$(swift --version 2>/dev/null | head -1)
+          sdk=$(xcrun --sdk iphoneos --show-sdk-version)
           jq -n \
             --arg design "$DESIGN" --arg upstream "$UPSTREAM" --arg at "$at" \
             --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
@@ -396,8 +403,12 @@ jobs:
             --arg build "${BUILD:-not run}" --arg kitTests "${KIT_TESTS:-not run}" \
             --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" \
             --arg ipa "${IPA:-not run}" --arg gate "${GATE:-not run}" \
+            --arg version "0.4.0" --arg xcode "$xcode" --arg swift "$swift_version" --arg sdk "$sdk" \
+            --argjson kitBytes "$kit_bytes" --argjson ipaBytes "$ipa_bytes" \
             --argjson downloads "$downloads" --argjson errors "$errors" \
-            '{at: $at, run: $run, kitCommit: $kit, designSource: $design, upstream: $upstream,
+            '{at: $at, run: $run, kitVersion: $version, kitCommit: $kit, designSource: $design, upstream: $upstream,
+              toolchain: {xcode: $xcode, swift: $swift, iphoneosSDK: $sdk, runner: "xcode-27"},
+              sizes: {kitZip: $kitBytes, ipa: $ipaBytes},
               outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint,
                          ipa: $ipa, zipGate: $gate},
               downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
@@ -405,6 +416,13 @@ jobs:
           # stays readable when a later delivery is made, and its address says which commit it is about.
           sha=$(git rev-parse HEAD)
           cp "$RUNNER_TEMP/record/links.json" "$RUNNER_TEMP/record/links-${sha:0:12}.json"
+          # The same document beside the files it describes, so a download is never a file without its commit,
+          # its toolchain, its size and its hash.
+          if [[ -s $RUNNER_TEMP/LilyDesignKit-source.zip ]]; then
+            PUBLISH_GIT_PATH="${sha:0:12}/manifest.json" \
+              bash "$KIT/scripts/publish-file.sh" --file "$RUNNER_TEMP/record/links.json" --label MANIFEST \
+              2>&1 | tee -a "$RUNNER_TEMP/record/manifest-publish.log" || true
+          fi
           RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
             bash "$KIT/scripts/record-on-branch.sh" \
               --file "$RUNNER_TEMP/record/links-${sha:0:12}.json" \
