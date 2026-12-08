@@ -91,5 +91,25 @@
       "why": "DesignHostEntries was added only to the signed-in lead, which quietly made Your files, Replay, Release Radar and the imports look like account features. The host does not treat them that way: Your files, Replay and the imports work signed out, and Release Radar reads what it can without an account. This is the same view in the signed-out lead, using the design's own cards and spacing, so the rows are there in both states and each row still opens the host's own screen.",
       "test": "the installer applies it once; the build compiles the view in both leads"
     }
+    {
+      "host": "default",
+      "id": "skeleton-bones-for-a-layout-the-design-never-drew",
+      "file": "Components/SectionBones.swift",
+      "find": "            case .carousel?, .top?: DesignCarouselBones()\n            }",
+      "replace": "            case .carousel?, .top?: DesignCarouselBones()\n            // A layout this switch was written before, and whatever the host adds next: chips, not nothing.\n            default: DesignChipBones()\n            }",
+      "count": 1,
+      "why": "The design's skeleton switched over the host's CardLayout case by case, and the host has since added `.chipRows`. A switch over a foreign enum must be exhaustive, so the design's own file stopped compiling; a default keeps it compiling for every layout the host has now and every one it adds, and draws the design's own chip bones for them. Only a loading skeleton is affected, and only for a layout the design never had one for.",
+      "test": "the installer applies it once; the build compiles the switch"
+    },
+    {
+      "host": "default",
+      "id": "skeleton-bones-for-a-route-the-design-never-drew",
+      "file": "Components/Skeleton.swift",
+      "find": "                    DesignSectionTitleBone(compact: true)\n                    DesignCarouselBones()\n                }",
+      "replace": "                    DesignSectionTitleBone(compact: true)\n                    DesignCarouselBones()\n                default:\n                    // Your files, Replay, Release Radar and every route added since: a short header over a list.\n                    DesignCompactHeaderBones()\n                    tracks\n                }",
+      "count": 1,
+      "why": "The same defect one file over: this switch listed every route the design knew, and the host's Route has gained yourFiles, replay, releaseRadar, folder, localPlaylist, the upload pages and more. A default gives those pages the design's own compact header and row bones, so a route the design never drew still opens with a skeleton that matches the page it is waiting for, and the next route the host adds does too.",
+      "test": "the installer applies it once; the build compiles the switch"
+    }
   ]
 }

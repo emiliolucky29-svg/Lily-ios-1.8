@@ -41,7 +41,7 @@ KIT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))
 
 DECLARATION = re.compile(
     r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
-    r"(?:(?:public|internal|package|final|nonisolated|indirect|open)[ \t]+)*"
+    r"(?:(?:public|internal|package|final|nonisolated|indirect|open|private|fileprivate)[ \t]+)*"
     r"(struct|class|enum|protocol|actor|typealias)[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
     re.MULTILINE,
 )
@@ -63,10 +63,15 @@ FREE_FUNCTION = re.compile(
     re.MULTILINE,
 )
 
-# Members the official Theme.swift also declares, per block the design's copy repeats.
+# Extension blocks the design repeats from the host, and the members each declares. The host's own file declares
+# every one of them, in the one module, so keeping the design's copy either redeclares them or — worse — makes each
+# call ambiguous. The third real build's `ambiguous use of 'add'` in the host's YourFilesScreen was the design's
+# `extension Image { init(icon:) }`: the design never calls `Image(icon:)` at all, and every host file that does
+# suddenly had two candidates for `.add`.
 REPEATED_EXTENSIONS = [
-    ("extension RGB", "RGB", {"white", "black", "mixed", "darker"}),
-    ("extension Color", "Color", {"init"}),
+    ("Theme/Theme.swift", "extension RGB", "RGB", {"white", "black", "mixed", "darker"}),
+    ("Theme/Theme.swift", "extension Color", "Color", {"init"}),
+    ("Theme/Icons.swift", "extension Image", "Image", {"init"}),
 ]
 
 RESERVED = {
@@ -260,8 +265,11 @@ def members(body):
     return set(re.findall(r"\b(?:let|var|func)\s+([A-Za-z_][A-Za-z0-9_]*)", body))
 
 
-def trim_repeated_extensions(src, report):
-    for header, owner, allowed in REPEATED_EXTENSIONS:
+def trim_repeated_extensions(relative, src, report):
+    """Removes the extension blocks this file repeats from the host, and records every member it took out."""
+    for block_file, header, owner, allowed in REPEATED_EXTENSIONS:
+        if block_file != relative:
+            continue
         found = block_at(src, header)
         if found is None:
             continue
@@ -283,8 +291,8 @@ def trim_repeated_extensions(src, report):
         extra = declared - allowed
         if extra:
             raise SystemExit(
-                "adapt_overlay: the block at %r declares %s, beyond the members the official Theme.swift also "
-                "declares (%s). Refusing to remove a symbol nothing else provides."
+                "adapt_overlay: the block at %r declares %s, beyond the members the host's own file declares (%s). "
+                "Refusing to remove a symbol nothing else provides."
                 % (header, ", ".join(sorted(extra)), ", ".join(sorted(allowed)))
             )
         for name in sorted(declared):
@@ -293,9 +301,11 @@ def trim_repeated_extensions(src, report):
     # A file that ended with a removed block must not end with the blank line it left behind.
     src = src.rstrip(" \t\n") + "\n"
     # And the removal is checked, not assumed: a header still here means the range above was wrong.
-    for header, _owner, _allowed in REPEATED_EXTENSIONS:
-        if block_at(src, header) is not None:
-            raise SystemExit("adapt_overlay: %r is still in the theme file after the removal" % header)
+    for block_file, header, _owner, _allowed in REPEATED_EXTENSIONS:
+        if block_file == relative and block_at(src, header) is not None:
+            raise SystemExit(
+                "adapt_overlay: %r is still in %s after the removal" % (header, relative)
+            )
     return src
 
 
@@ -402,8 +412,8 @@ def main():
         original = read(path)
         text, names = rename_code(original, pattern, mapping)
         symbols = []
-        if relative == os.path.join("Theme", "Theme.swift"):
-            text = trim_repeated_extensions(text, symbols)
+        if any(block_file == relative for block_file, _header, _owner, _allowed in REPEATED_EXTENSIONS):
+            text = trim_repeated_extensions(relative, text, symbols)
         write(os.path.join(destination, relative), text)
         if text != original:
             changed.append({"file": relative, "renamed": names, "removed": symbols})

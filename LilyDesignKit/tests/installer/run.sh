@@ -180,6 +180,21 @@ else
     bad "Adapted/App/Sources/Theme/Theme.swift is missing"
 fi
 
+note "The Image(icon:) the host also declares is not ours to keep"
+# The third real build's `ambiguous use of 'add'` in the host's own YourFilesScreen: `Image(icon: .add)`, with the
+# design's `extension Image { init(icon:) }` beside the host's. The design never calls it, so it goes with the
+# other blocks the host declares.
+adapted_icons="$here/Adapted/App/Sources/Theme/Icons.swift"
+if [[ -f $adapted_icons ]]; then
+    grep -q '^extension Image' "$adapted_icons" && bad "extension Image is still in the adapted Icons" \
+        || ok "the Image(icon:) the host declares is gone from the design's copy"
+else
+    bad "Adapted/App/Sources/Theme/Icons.swift is missing"
+fi
+calls=$(grep -rn 'Image(icon:' "$here/Overlay/App/Sources" | wc -l | tr -d ' ')
+[[ $calls -eq 0 ]] && ok "no design view called Image(icon:), so nothing loses it" \
+    || bad "$calls design call(s) to Image(icon:) would lose it"
+
 # ---------------------------------------------------------------- the cases
 
 note "A dry run writes nothing"

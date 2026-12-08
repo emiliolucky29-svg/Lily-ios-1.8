@@ -84,26 +84,26 @@ struct FeatureCoverageTests {
         }
     }
 
-    /// A capability our own screen does not reach is a decision, and it has to be written down with its reason. This
-    /// is also the check that the record cannot quietly empty itself: official main has moved beyond the design's
-    /// base, so something is always unreached.
-    @Test func everyCapabilityNotWiredSaysWhy() throws {
+    /// A capability left entirely to the host is a decision, and it has to be written down with its reason. Once
+    /// every capability has been wired, "not wired" stops being the interesting case; what still matters is that the
+    /// record keeps naming what the host owns, and says why our screens do not offer it.
+    @Test func everyCapabilityLeftToTheHostSaysWhy() throws {
         let coverage = try Self.coverage()
         let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
-        var notWired = 0
+        var leftToTheHost = 0
         for surface in surfaces {
             let name = surface["surface"] as? String ?? "?"
             for action in surface["actions"] as? [[String: Any]] ?? [] {
                 let claimed = action["stages"] as? [String] ?? []
-                guard claimed.contains("notWired") else { continue }
-                notWired += 1
+                guard claimed == ["official"] else { continue }
+                leftToTheHost += 1
                 #expect(
                     (action["why"] as? String)?.isEmpty == false,
-                    "\(name).\(action["name"] as? String ?? "?") is not wired and says no why"
+                    "\(name).\(action["name"] as? String ?? "?") is left entirely to the host and says no why"
                 )
             }
         }
-        #expect(notWired > 0, "official main has moved beyond our base, so something must be recorded as not wired")
+        #expect(leftToTheHost > 0, "the record names no capability as the host's own any more")
     }
 
     private static func coverage() throws -> [String: Any] {

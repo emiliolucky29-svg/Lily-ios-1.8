@@ -44,8 +44,9 @@
         {"name": "close", "entry": "PlayerHandle and the swipe down", "stages": ["source", "installed"]},
         {"name": "sleepTimer", "entry": "PlayerMenu's Sleep timer submenu", "stages": ["source", "installed"]},
         {"name": "speed", "entry": "Settings ▸ Playback, read through the host's own Settings", "stages": ["source", "installed", "official"]},
-        {"name": "chapters", "entry": "the official ChaptersPanel, which the official lyrics panel draws for an episode", "stages": ["official", "notWired"], "why": "chapters are not a menu row in the host: they are what its lyrics panel shows when the track is an episode. Our panel is the design's and draws words. Wiring it would mean changing the design's panel, which this kit may not do, so it is named and not claimed."},
-        {"name": "topBar", "entry": "the official NowPlayingTopBar, replaced on purpose by the design's handle and header row", "stages": ["official"], "why": "not a gap: the design's player draws its own handle and header, and the official bar is not wanted there. It stays compiled, and the official player that Settings previews still draws it."}
+        {"name": "chapters", "entry": "the host's ChaptersPanel, which the design's lyrics panel draws when the track is an episode", "stages": ["official", "wired"], "why": "The host's own condition — `player.current?.isEpisode == true`, read from its LyricsPanel — and its own panel, inside ours. Every track that has lyrics takes the design's branch unchanged: no lyric view, clock, spring or constant is touched."},
+        {"name": "topBarAppearance", "entry": "the host's NowPlayingTopBar, replaced on purpose by the design's handle and header row", "stages": ["official"], "why": "Not a gap: the design's player draws its own handle and header. The official bar stays compiled, and the official player that Settings previews still draws it."},
+        {"name": "topBarActions", "entry": "the host's menu capabilities, in the design's PlayerMenu: Copy link, Best part, song information, block song, an episode's listened state and per-podcast speed", "stages": ["official", "wired"], "why": "The appearance is ours by design; its capabilities are not. Each one is the host's own view or method, placed in the menu the design already had — the top bar's appearance could be discarded without losing what it could do."}
       ]
     },
     {
@@ -62,8 +63,8 @@
         {"name": "share", "entry": "LyricsActions.share, through the host's copy-and-toast path", "stages": ["source", "installed"]},
         {"name": "diagnosticsWave", "entry": "Settings ▸ Playback's lyrics diagnostics, read by LyricsLayout.motionMode", "stages": ["source", "installed"]},
         {"name": "reduceMotion", "entry": "the accessibility setting, which the panel honours", "stages": ["source", "installed"]},
-        {"name": "lyricVideo", "entry": "the official LyricVideo and LyricExport, opened by a row in the design's PlayerMenu through the host's shareLyrics(_:run:)", "stages": ["official", "wired"], "why": "The row and the presentation are the host's: the same method the official player calls, and the same LyricShareSheet, presented from a profile's `.sheet(item: app.lyricShare)` on the design's screen. Nothing of the design's views is edited to reach it."},
-        {"name": "lyricCard", "entry": "the official LyricCard and LyricShareSheet, opened the same way", "stages": ["official", "wired"], "why": "As lyricVideo: one entry, one presentation, both the host's."}
+        {"name": "lyricVideo", "entry": "the host's LyricShareSheet with LyricFormat.video, opened from the run picked in DesignLyricSharePicker", "stages": ["official", "wired"], "why": "A row in the design's PlayerMenu opens the picker; the picker chooses a run of lines the way the host's own panel does (a line, then up to five, consecutive), and calls app.shareLyrics(_:run:) — the host's method. The video, the export and their errors are all still the host's, and the design's phrases and animations are untouched."},
+        {"name": "lyricCard", "entry": "the host's LyricCard and LyricShareSheet, opened from the same run", "stages": ["official", "wired"], "why": "As lyricVideo: one entry point, one run, one host sheet. It is presented on the design's screen by a profile, as the host presents it on its own."}
       ]
     },
     {
@@ -129,7 +130,7 @@
         {"name": "reorder", "entry": "dragging a row", "stages": ["source", "installed"]},
         {"name": "removeTrack", "entry": "a row's menu", "stages": ["source", "installed"]},
         {"name": "privacy", "entry": "the playlist's menu", "stages": ["source", "installed"]},
-        {"name": "addTracks", "entry": "the official PlaylistPickerSheet, presented from a track's menu", "stages": ["official"]},
+        {"name": "addTracks", "entry": "the official PlaylistPickerSheet, presented from a track's menu", "stages": ["official"], "why": "The host's own sheet, opened by the host's own menu row wherever a track is not the one playing. The design's playlist page draws the rows, the host draws the sheet."},
         {"name": "import", "entry": "the official PlaylistImportSheet and PlaylistImportAction, through the host's own ImportPlaylistButton on the design's Library lead", "stages": ["official", "wired"], "why": "The button is the host's, unchanged; a profile inserts it into the design's lead. It offers a CSV from Files and a Spotify import, and both sheets are the host's."}
       ]
     },
@@ -160,11 +161,11 @@
         {"name": "downloads", "entry": "the Downloads category and the player's download state", "stages": ["source", "installed"]},
         {"name": "history", "entry": "the History category, signed in", "stages": ["source", "installed"]},
         {"name": "signIn", "entry": "Library's sign-in pill, signed out", "stages": ["source", "installed"]},
-        {"name": "account", "entry": "the official AccountButton and Settings", "stages": ["official"]},
-        {"name": "replay", "entry": "the official ReplayScreen, from a row in the adapter's DesignHostEntries on the design's Library lead", "stages": ["official", "wired"], "why": "One line of the adapter's card, onto the host's own route .replay. ReplayScreen carries the host's history import with it."},
-        {"name": "folders", "entry": "the official FolderScreen, from one row per folder in the adapter's DesignHostEntries", "stages": ["official", "wired"], "why": "The account's folders are read from AppModel and each row opens the host's route .folder(id). The design's page had no folder shelf of its own."},
-        {"name": "imports", "entry": "the official YourFilesScreen, FileImportSheet, SpotifyImportSheet and HistoryImportSheet", "stages": ["official", "wired"], "why": "Your files is a row onto the host's route .yourFiles; the file and Spotify sheets come from the host's ImportPlaylistButton beside it; the history import comes with ReplayScreen."},
-        {"name": "releaseRadar", "entry": "the official ReleaseRadarScreen, from a row in the adapter's DesignHostEntries", "stages": ["official", "wired"], "why": "One line of the same card, onto the host's own route .releaseRadar."}
+        {"name": "account", "entry": "the official AccountButton and Settings", "stages": ["official"], "why": "The design never redrew the account button or Settings; the host's own are in the page header and the tab's toolbar, unchanged."},
+        {"name": "replay", "entry": "the official ReplayScreen, from a row in the adapter's DesignHostEntries — signed in or out", "stages": ["official", "wired"], "why": "Replay is built from the phone's own plays, so it needs no account. The row is in both Library leads, not only the signed-in one."},
+        {"name": "folders", "entry": "the official FolderScreen, from one row per folder in the adapter's DesignHostEntries", "stages": ["official", "wired"], "why": "The account's folders are read from AppModel and each row opens the host's route .folder(id). With no folders the card is not drawn at all, so an account without them sees no empty shelf."},
+        {"name": "imports", "entry": "the official YourFilesScreen, FileImportSheet, SpotifyImportSheet and HistoryImportSheet", "stages": ["official", "wired"], "why": "Your files is a row onto the host's route .yourFiles; the file and Spotify sheets come from the host's ImportPlaylistButton beside it; the history import comes with ReplayScreen. All four are in both Library leads."},
+        {"name": "releaseRadar", "entry": "the official ReleaseRadarScreen, from a row in the adapter's DesignHostEntries — signed in or out", "stages": ["official", "wired"], "why": "One line of the same card, onto the host's own route .releaseRadar. The host reads it without an account too, so the row is not kept to the signed-in lead."}
       ]
     }
   ]
