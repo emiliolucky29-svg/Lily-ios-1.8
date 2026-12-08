@@ -16,6 +16,54 @@ extension AppModel {
     var designTheme: DesignTheme {
         DesignTheme(settings: settings.value, artworkAccent: artwork?.vivid, system: appearance)
     }
+
+    /// The design's own artwork colours: the host's `vivid` and its 4×4 `mesh`, plus the nine atmosphere
+    /// regions the design's backdrop interpolates under the lyrics.
+    ///
+    /// The host's `ArtworkColours` carries the first two and not the third, so a design view reading
+    /// `app.artwork?.atmosphere` was reading the host's type and would not compile. This is the design's own
+    /// `DesignArtworkColours` — the checkpoint's type, unchanged but for its name — computed from the very image
+    /// the host's colours come from.
+    var designArtwork: DesignArtworkColours? { DesignArtworkStore.shared.colours }
+}
+
+/// Follows the playing artwork and keeps the design's colours for it.
+///
+/// One computation per song, off the main actor, from the image `LyricCard.artwork` already returns: that reads
+/// `ImagePipeline`'s cache, so this is a lookup rather than a second decode, and `DesignArtworkColours.of(_:)` runs
+/// the host's own `ArtworkPalette.colours` and `ArtworkPalette.atmosphere` over it. The vivid colour and the mesh
+/// are therefore the same values the host's `ArtworkColours` holds for that song, and the atmosphere is the
+/// design's, computed by the same public API the design's own file calls.
+@Observable
+@MainActor
+final class DesignArtworkStore {
+    static let shared = DesignArtworkStore()
+
+    private(set) var colours: DesignArtworkColours?
+
+    /// The artwork these were made from, so the same song twice is not computed twice, and a result that lands
+    /// after the song has changed again is dropped.
+    @ObservationIgnored private var madeFor: String?
+    @ObservationIgnored private var load: Task<Void, Never>?
+
+    func follow(_ url: String?) async {
+        guard url != madeFor else { return }
+        madeFor = url
+        load?.cancel()
+        load = nil
+        guard let url else {
+            colours = nil
+            return
+        }
+        let work = Task { [weak self] in
+            guard let image = await LyricCard.artwork(url), !Task.isCancelled else { return }
+            let made = await DesignArtworkColours.of(image)
+            guard !Task.isCancelled, let self, madeFor == url else { return }
+            colours = made
+        }
+        load = work
+        await work.value
+    }
 }
 
 extension Route {

@@ -42,7 +42,8 @@
         {"name": "revealControls", "entry": "a tap on the words while the deck is away", "stages": ["source", "installed"]},
         {"name": "swipeBetweenTracks", "entry": "LargeArtwork's travel gesture", "stages": ["source", "installed"]},
         {"name": "close", "entry": "PlayerHandle and the swipe down", "stages": ["source", "installed"]},
-        {"name": "sleepTimer", "entry": "PlayerMenu's Sleep timer submenu", "stages": ["source", "installed"]},
+        {"name": "sleepTimer", "entry": "PlayerMenu's Sleep timer submenu, with the host's timed and per-song timers", "stages": ["source", "installed"], "why": "The host's SleepTimer is .at(Date) or .songs(Int), with .endOfSong a name for songs(1); the design's menu sets both through the host's own setSleepTimer, and its status line reads the count back. No timer of our own."},
+        {"name": "mixingIndicator", "entry": "PlayerBar's centre, which says Mixing while a blend is really running", "stages": ["source"], "why": "Not wired, and recorded as pending rather than resolved. The design's player published `isMixing` — whether a blend between two songs is actually under way. The host's PlayerController publishes no such state, its engine's transition state is internal, and its own bar shows no equivalent. The design's own comment forbids saying Mixing for a transition that is merely switched on, so the label is off until the host can say when one is running; `Settings.automix` is not a substitute and nothing is invented."},
         {"name": "speed", "entry": "Settings ▸ Playback, read through the host's own Settings", "stages": ["source", "installed", "official"]},
         {"name": "chapters", "entry": "the host's ChaptersPanel, which the design's lyrics panel draws when the track is an episode", "stages": ["official", "wired"], "why": "The host's own condition — `player.current?.isEpisode == true`, read from its LyricsPanel — and its own panel, inside ours. Every track that has lyrics takes the design's branch unchanged: no lyric view, clock, spring or constant is touched."},
         {"name": "topBarAppearance", "entry": "the host's NowPlayingTopBar, replaced on purpose by the design's handle and header row", "stages": ["official"], "why": "Not a gap: the design's player draws its own handle and header. The official bar stays compiled, and the official player that Settings previews still draws it."},
@@ -58,7 +59,7 @@
         {"name": "lineByLine", "entry": "LyricsPanel's line clock, with no anticipation", "stages": ["source", "installed"]},
         {"name": "seekToLine", "entry": "a tap on a phrase", "stages": ["source", "installed"]},
         {"name": "manualScroll", "entry": "dragging the viewport, which holds the follow", "stages": ["source", "installed"]},
-        {"name": "translation", "entry": "PlayerMenu's Lyrics section", "stages": ["source", "installed"]},
+        {"name": "translation", "entry": "PlayerMenu's Lyrics section, a Picker over the host's three states — off, under each line, in place of it", "stages": ["source", "installed"], "why": "Settings.lyricsTranslation is LyricsTranslation now, not a Bool, so the design's Toggle became the Picker its neighbouring Shuffle and Repeat rows already are. All three of the host's states are offered, with the host's own meanings; no lyric view changes."},
         {"name": "romanisation", "entry": "PlayerMenu's Lyrics section", "stages": ["source", "installed"]},
         {"name": "share", "entry": "LyricsActions.share, through the host's copy-and-toast path", "stages": ["source", "installed"]},
         {"name": "diagnosticsWave", "entry": "Settings ▸ Playback's lyrics diagnostics, read by LyricsLayout.motionMode", "stages": ["source", "installed"]},
@@ -74,8 +75,9 @@
       "actions": [
         {"name": "staticCover", "entry": "ArtworkView over the host's image pipeline", "stages": ["source", "installed"]},
         {"name": "movingCover", "entry": "MotionArtworkView, fed by the host's MotionClip", "stages": ["source", "installed"]},
-        {"name": "adaptiveBackdrop", "entry": "PlayerBackdrop's mesh from the host's palette", "stages": ["source", "installed"]},
-        {"name": "lyricsAtmosphere", "entry": "PlayerBackdrop's nine atmosphere regions", "stages": ["source", "installed"]},
+        {"name": "adaptiveBackdrop", "entry": "PlayerBackdrop's 4×4 mesh, read from the design's own DesignArtworkColours", "stages": ["source", "installed"]},
+        {"name": "lyricsAtmosphere", "entry": "PlayerBackdrop's nine atmosphere regions, which only the design's own ArtworkColours carries", "stages": ["source", "installed"], "why": "The host's ArtworkColours has vivid and mesh and no atmosphere, so a design view reading app.artwork could not compile. The design's own type is installed and computed by its own of(_:) from the image the host's colours already come from, so the mesh and the vivid colour are the same values and the atmosphere is the design's algorithm unchanged."},
+        {"name": "colourCrossfade", "entry": "PlayerBackdrop's animation on the artwork's colours, one song's into the next", "stages": ["source", "installed"]},
         {"name": "animatedArtPreference", "entry": "Settings ▸ Appearance, read through the host's own Settings", "stages": ["source", "installed"]},
         {"name": "missingArtwork", "entry": "the neutral floor the backdrop falls back to", "stages": ["source", "installed"]}
       ]

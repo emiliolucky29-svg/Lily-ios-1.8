@@ -46,10 +46,30 @@
       "id": "the-host-owns-the-sheets-over-the-player",
       "file": "NowPlaying/NowPlayingScreen.swift",
       "find": ".onAppear { app.nowPlayingShown = true }",
-      "replace": ".sheet(item: Binding { app.lyricShare } set: { app.lyricShare = $0 }) {\n            LyricShareSheet(shared: $0).preferredColorScheme(app.designTheme.colorScheme).cappedTypeSize()\n        }\n        .sheet(isPresented: Binding { DesignLyricSharePickerState.shared.shown } set: { DesignLyricSharePickerState.shared.shown = $0 }) {\n            DesignLyricSharePicker()\n        }\n        .onAppear { app.nowPlayingShown = true }",
+      "replace": ".sheet(item: Binding { app.lyricShare } set: { app.lyricShare = $0 }) {\n            LyricShareSheet(shared: $0).preferredColorScheme(app.designTheme.colorScheme).cappedTypeSize()\n        }\n        .sheet(isPresented: Binding { DesignLyricSharePickerState.shared.shown } set: { DesignLyricSharePickerState.shared.shown = $0 }) {\n            DesignLyricSharePicker()\n        }\n        .task(id: app.player.current?.thumbnail) { await DesignArtworkStore.shared.follow($0) }\n        .onAppear { app.nowPlayingShown = true }",
       "count": 1,
-      "why": "The host presents its lyric card and lyric video over its own player, from app.lyricShare; the design's player presents only the sheet it had. This is the host's own presentation and the host's own sheet, on the design's screen, plus the sheet in which a run of lines is chosen — the flow the host's own lyrics panel offers. Each `.sheet` in the chain is its own node, so the three present independently: the player's own sheet, the lyric share, and the picker.",
+      "why": "The host presents its lyric card and lyric video over its own player, from app.lyricShare; the design's player presents only the sheet it had. This is the host's own presentation and the host's own sheet, on the design's screen, plus the sheet in which a run of lines is chosen — the flow the host's own lyrics panel offers. Each `.sheet` in the chain is its own node, so the three present independently: the player's own sheet, the lyric share, and the picker. The `.task` beside them is what keeps the design's artwork colours following the playing song: one computation per artwork, from the image the host already has cached.",
       "test": "the build compiles the modifiers; the sheets are distinct nodes in the chain, not three on one view"
+    },
+    {
+      "host": "default",
+      "id": "the-designs-artwork-colours-not-the-hosts",
+      "file": "NowPlaying/PlayerBackdrop.swift",
+      "find": "app.artwork",
+      "replace": "app.designArtwork",
+      "count": 3,
+      "why": "The backdrop draws the artwork's 4×4 mesh, its nine atmosphere regions and the crossfade between one song's colours and the next. The host's ArtworkColours carries vivid and mesh and no atmosphere, so these three reads were reading the host's type and the third of them would not compile. `app.designArtwork` is the design's own type, the checkpoint's `ArtworkColours` under its prefixed name, computed by the design's own `of(_:)` from the image the host's colours come from — so the mesh and the vivid colour are the same values, and the atmosphere is the design's algorithm, unchanged.",
+      "test": "the build compiles the three reads; the values come from the design's own computation, not a substitute"
+    },
+    {
+      "host": "default",
+      "id": "the-player-accent-from-the-designs-colours",
+      "file": "NowPlaying/NowPlayingScreen.swift",
+      "find": "app.artwork?.vivid",
+      "replace": "app.designArtwork?.vivid",
+      "count": 1,
+      "why": "The player's own theme takes its accent from the playing artwork's vivid colour. The design read it from its own colours, which carry vivid as well as the atmosphere; reading the host's would compile, but it is the same value from a different type, and one read of `app.artwork` left behind is exactly the substitution this kit exists to avoid. It reads the design's colours like the backdrop does.",
+      "test": "the build compiles the read; the audit reports no bare `app.artwork` left in the design's files"
     },
     {
       "host": "default",

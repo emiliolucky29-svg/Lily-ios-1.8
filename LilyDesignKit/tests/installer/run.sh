@@ -100,6 +100,8 @@ nonisolated struct Theme: Equatable, Sendable {
     let accent: Color
     var accentGradient: LinearGradient { LinearGradient(colors: [accent], startPoint: .top, endPoint: .bottom) }
     static let titleShade = Color.black.opacity(0.75)
+    /// A member the design also adds to one of its own types, so a block wrongly taken for the host's loses it.
+    static let color = Color.black
 }
 SWIFT
     cat > "$root/App/Sources/Pages/PageScreen.swift" <<'SWIFT'
@@ -266,6 +268,33 @@ refs=$(grep -ro '\bDesignPulledPastTop' "$here/Adapted/App/Sources" | wc -l | tr
 # One declaration and four call sites: LyricsPanel twice, UpNextPanel, QueuePanel and the declaration.
 [[ $refs -ge 5 ]] && ok "$refs reference(s) to DesignPulledPastTop, so the call sites moved with it" \
     || bad "only $refs reference(s) to DesignPulledPastTop: a call site was left behind"
+
+note "An extension on a type the design declares in another file survives the install"
+# The sixth real build's 22 errors: `extension AlbumColour` lives in AlbumAppearance.swift and
+# `struct AlbumColour` in AlbumPalette.swift. Read per file, the block looked like one on the *host's* type, and
+# its `color` — a member the host happens to declare too — was dropped. The fixture's Theme declares `color`, so
+# this case fails if the installer ever goes back to reading a file's own declarations only.
+album_appearance="$host/App/Sources/LilyDesign/Pages/Album/DesignAlbumAppearance.swift"
+album_palette="$host/App/Sources/LilyDesign/Pages/Album/DesignAlbumPalette.swift"
+if [[ -f $album_appearance && -f $album_palette ]]; then
+    grep -q 'struct DesignAlbumColour' "$album_palette" && ok "the type is declared in one file" \
+        || bad "DesignAlbumColour is not declared in DesignAlbumPalette.swift"
+    grep -q 'extension DesignAlbumColour' "$album_appearance" && ok "the extension is in another" \
+        || bad "the extension is not in DesignAlbumAppearance.swift"
+    grep -q 'var color: Color' "$album_appearance" && ok "its member survived the install" \
+        || bad "the installer dropped a member of the design's own type"
+else
+    bad "the album appearance files are not in the installed tree"
+fi
+# Every extension on a Design… type in the adapted tree must still be there in the installed one, whichever file
+# declares the type. This is the whole class of the defect, not the one instance of it.
+lost_ext=""
+while IFS= read -r line; do
+    [[ -z $line ]] && continue
+    grep -rqF "$line" "$host/App/Sources/LilyDesign" || lost_ext="$lost_ext ${line#extension }"
+done < <(grep -rho '^extension Design[A-Za-z0-9_]*' "$here/Adapted/App/Sources" | sort -u)
+[[ -z $lost_ext ]] && ok "every extension on the design's own types is installed" \
+    || bad "these extensions were lost:$lost_ext"
 
 note "No installed file shares its name with another: one .stringsdata per file name"
 # Swift writes one `.stringsdata` per source file, named after the file, and Xcode compiles them into one
