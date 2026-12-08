@@ -48,47 +48,27 @@ builds; whether it builds is the one thing this link does not say.
 | second install | passed: nothing changed |
 | the same kit on `v1.0.7` (`0df8ed6f8cda`) | passed: planned, installed and verified, with the same anchors and profiles |
 
-## What the first real build said (run 47924890575, kit `aab1ec3`)
+## What each real build said, and what fixed it
 
-46 times, one thing:
+Every macOS run that reached the compiler has been read in full, and each one named something real. None has yet
+reached `BUILD SUCCEEDED`.
 
-```
-error: Multiple commands produce '…/Objects-normal/arm64/ArtworkView.stringsdata'
-error: Multiple commands produce '…/Objects-normal/arm64/Theme.stringsdata'
-```
+| Run | Kit | What the compiler said | The fix, in the kit |
+|---|---|---|---|
+| 47924890575 | `aab1ec3` | 46 × `Multiple commands produce '…/ArtworkView.stringsdata'` | the installed file names are prefixed: `App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift` beside the host's `NowPlayingScreen.swift` |
+| 47951286907 | `a1d0089` | 2 × `Expressions are not allowed at the top level`, at `DesignTheme.swift:140:1` and `:141:1` | the theme removal began at the word `extension`, leaving each block's `nonisolated` behind on a line of its own; it now begins at the header's line, strips the file's end and re-checks that neither header survives |
+| 47955110304 | `a5712f8` | 2 × `ambiguous use of 'pulledPastTop'` — both in the **host's** own `ChaptersPanel.swift` and `LyricsPanel.swift` | Swift merges a module's global scope, so a design free function with the host's name makes every call site ambiguous. Top-level free functions are now prefixed like types: `DesignPulledPastTop`, with its four call sites |
+| 47963542170 | `df62841` | `ambiguous use of 'add'` at the host's `YourFilesScreen.swift:40:61`; `switch must be exhaustive` at `DesignSectionBones.swift:37` and `DesignSkeleton.swift:138:13`; `argument passed to call that takes no arguments` at `DesignSkeleton.swift:138:38` | the design's `extension Image { init(icon:) }` is removed with the blocks the host declares; `private`/`fileprivate` types are prefixed, which the pattern had not counted, so our own `private struct HeaderBones` had resolved to the host's; two switches over the host's enums gain a `default` that draws the design's own bones |
+| 47966425654 | `162aa62` | no compiler output — the installer refused the kit first: `Integration/profiles.json is not valid JSON: line 94 column 5` | a missing comma between two profiles. The kit's own check stopped it at the door, before Xcode was asked to build anything |
 
-Swift writes one `.stringsdata` per source file, named after the file, so a design file that kept the host's
-name wrote the same output as the host's own. Fixed by prefixing the installed file names as well as the type
-names: `App/Sources/LilyDesign/NowPlaying/DesignNowPlayingScreen.swift` beside `NowPlayingScreen.swift`.
+The theme removal's own defect is now checked where the error was: `tests/installer/run.sh` fails on a bare
+modifier line, on a header still in place, and on a file that does not end with a declaration's closing brace.
 
-## What the second real build said (run 47951286907, kit `a1d0089`)
-
-The file names were enough. That build reported **two** errors, and both were the adaptation's own output
-rather than anything a design view says:
-
-```
-App/Sources/LilyDesign/Theme/DesignTheme.swift:140:1: error: Expressions are not allowed at the top level
-App/Sources/LilyDesign/Theme/DesignTheme.swift:141:1: error: Expressions are not allowed at the top level
-```
-
-The theme file's two repeated extension blocks (`extension RGB`, `extension Color`) are removed by
-`scripts/lib/adapt_overlay.py` because the official `Theme.swift` declares the same members. The removal
-started at the word `extension`, so the `nonisolated` in front of each block stayed behind, each on a line of
-its own, at the end of the file. The removal now starts at the beginning of the header's line, checks that
-nothing but a modifier preceded it, strips what is left at the end of the file, and refuses to finish if
-either header is still there. `tests/installer/run.sh` fails on a bare modifier line, so it cannot come back
-quietly.
-
-That build also said two other things, both now fixed:
-
-- **the kit's tests** — `Scheme LilyDesign is not currently configured for the test action`. A package gets a
-  scheme per product *and* one for the package itself, `<package>-Package`, which is the one that carries the
-  test targets. The step now reads the scheme list and picks the `-Package` one instead of naming a product.
-- **the job's own colour** — the run read as a green tick with two compiler errors inside it, because every
-  failing step is `continue-on-error` so that the files are published either way. A last step now decides the
-  job's status from those outcomes.
-
-The official app's own tests and the official lint passed in that run.
+Two things about these runs are worth saying plainly. A green tick on the run page did not mean a green build:
+for `a1d0089` it did not, because every failing step is `continue-on-error` so the files are published anyway,
+and a last step now decides the job's status from those outcomes. And a run re-run with "Re-run jobs" uses its
+original SHA, so a fix only reaches the compiler through a new commit — which is why each fix here is its own
+commit with its own delivery.
 
 ## Why the macOS runs waited
 
@@ -118,17 +98,25 @@ design's views is edited to reach it.
 | library imports | a row onto `.yourFiles`, the host's own import button beside it, and Replay's history import with it | wired, installed; not compiled, not run |
 | release radar | a row onto `.releaseRadar` | wired, installed; not compiled, not run |
 | playlist import | the host's `ImportPlaylistButton` in the design's Library lead | wired, installed; not compiled, not run |
-| lyric card | a row in the design's player menu, the host's `shareLyrics`, the host's own sheet on our screen | wired, installed; not compiled, not run |
-| lyric video | the same row and sheet: `LyricFormat.video` is one choice in that sheet | wired, installed; not compiled, not run |
-| chapters | the host's `ChaptersPanel`, drawn by its lyrics panel for an episode | not wired: it is not a menu row in the host, and our panel is the design's |
-| top bar | the host's `NowPlayingTopBar` | deliberately replaced by the design's handle and header; it stays compiled and the official player, which Settings previews, still draws it |
+| lyric card | a row in the design's player menu, a run picked in `DesignLyricSharePicker`, the host's `shareLyrics` and its own sheet | wired, installed; not compiled, not run |
+| lyric video | the same row, run and sheet: `LyricFormat.video` is one choice in that sheet | wired, installed; not compiled, not run |
+| chapters | the host's `ChaptersPanel`, which the design's lyrics panel draws when the track is an episode | wired, installed; not compiled, not run |
+| top bar | the host's `NowPlayingTopBar`'s appearance is replaced by the design's handle and header; every capability its menu offered is now in the design's menu | wired, installed; not compiled, not run |
+
+The two files the install leaves to the host are now held to the design's behaviour rather than to their member
+names: `scripts/lib/host_equivalence_audit.py` compares `ScaledFont.swift`'s two `View` bodies, its private
+`ViewModifier` and its twelve-point type scale, and checks that `PageModel.swift` still declares every member the
+design's page views drive. It runs in the Linux job before anything is installed, so a host that changes either
+one stops the run with the member named.
 
 ## What this round delivered, and what it did not
 
-- No finished build, so no IPA and no `build-info.json` for this round.
+- No finished build, so no IPA and no `build-info.json` for this round. Two deliveries are in flight for the
+  commits this round produced.
 - No simulator run, no capture, no frame timing: the lyrics cascade, the springs and the marquee are the design's
   code, but nothing has shown them on screen.
-- Seven of the nine `hostOnly` capabilities are wired to their official implementations; chapters and the top bar
-  are not, and `Sources/LilyDesign/Resources/feature-coverage.json` says why per capability.
+- All nine `hostOnly` capabilities are now wired to their official implementations — eight through a route, a
+  method or a view, and the top bar's capabilities through the design's own menu. `feature-coverage.json` marks
+  each as `wired` and none as `compiled` or `reachable`, because nothing has built or run yet.
 - The Swift package (`LilyDesignContracts`, `LilyDesign`) builds and passes its own tests but is not linked into the
   app; this kit does not claim it is.
