@@ -176,14 +176,50 @@ def main():
     if undeclared:
         problems.append("these Design… names are used but declared nowhere: %s" % ", ".join(undeclared[:20]))
 
+    # The other half of the rename: a name the design declares must never be used *unprefixed* in a design file.
+    # `struct LyricsPanel` becoming `DesignLyricsPanel` is only half the job — a view that still says `LyricsPanel()`
+    # would compile, silently, against the host's own panel, which is the exact substitution this kit exists to
+    # avoid. So every bare use of a design-declared name in the adapted tree is a finding. The names are read from
+    # the adaptation's own report, so the check follows the rename rather than a hand-written list.
+    leaks = []
+    design_names = set()
+    report_file = os.path.join(kit, "docs", "adaptation-report.json")
+    if os.path.isfile(report_file):
+        design_names = set(json.load(open(report_file, encoding="utf-8")).get("renames", {}))
+    if design_names:
+        pattern = re.compile(
+            r"(?<![A-Za-z0-9_.])(" + "|".join(re.escape(name) for name in sorted(design_names, key=len, reverse=True))
+            + r")(?![A-Za-z0-9_])"
+        )
+        for relative in sorted(files(adapted)):
+            text = open(os.path.join(adapted, relative), encoding="utf-8").read()
+            code, _literals, _comments = split(text)
+            for match in pattern.finditer(code):
+                line = code.count("\n", 0, match.start()) + 1
+                leaks.append({"file": relative, "line": line, "name": match.group(1)})
+    # A leak in one of these would put the host's own implementation behind the design's screen, which is the one
+    # failure that would look right until it was used. Anything else is reported, and only these stop the run.
+    critical = {
+        "NowPlayingScreen", "LyricsPanel", "PlayerBar", "MiniPlayer", "LargeArtwork", "ArtworkView",
+        "PlayerBackdrop", "QueuePanel", "LyricsPrediction", "LyricsLayout", "LyricsSweep", "LyricsWordState",
+        "LyricsPredictionState", "Theme",
+    }
+    critical_leaks = [leak for leak in leaks if leak["name"] in critical]
+    for leak in critical_leaks[:10]:
+        problems.append("%s:%d uses %s, which is the host's own: the design's is Design%s"
+                        % (leak["file"], leak["line"], leak["name"], leak["name"]))
+
     document = {
         "note": "The adaptation's own audit: identifiers may change, literals, numbers and comments may not. "
-        "A difference here is a rename that reached too far, or an edit made to an adapted file by hand.",
+        "A difference here is a rename that reached too far, or an edit made to an adapted file by hand. It also "
+        "names every bare use of a name the design declares, because that use resolves to the host's own type.",
         "filesChecked": checked,
         "designNamesUsed": len(used),
         "designNamesDeclared": len(declared),
+        "unprefixedUses": leaks,
+        "unprefixedCritical": critical_leaks,
         "problems": problems,
-        "counts": {"checked": checked, "problems": len(problems)},
+        "counts": {"checked": checked, "problems": len(problems), "unprefixedUses": len(leaks)},
     }
     os.makedirs(os.path.dirname(report_path) or ".", exist_ok=True)
     with open(report_path, "w", encoding="utf-8") as handle:
@@ -197,7 +233,8 @@ def main():
         sys.exit(1)
     print(
         "rename_audit: %d file(s) checked; every string literal, number and comment is the design's own; "
-        "%d Design… names used, all declared" % (checked, len(used))
+        "%d Design… names used, all declared; %d bare use(s) of a design name, %d of them critical"
+        % (checked, len(used), len(leaks), len(critical_leaks))
     )
 
 
