@@ -1,13 +1,13 @@
 {
-  "at": "2026-12-08T16:47:10Z",
-  "run": "https://github.com/emiliolucky29-svg/Lily-ios-1.8/actions/runs/48110024736",
+  "at": "2026-12-08T16:51:34Z",
+  "run": "https://github.com/emiliolucky29-svg/Lily-ios-1.8/actions/runs/48110925613",
   "upstream": "36221093f07f0f1d97b1bba52baf3bfa2191c268",
-  "kitCommit": "be669a538462de1d6845889b9402f22b8989beab",
+  "kitCommit": "cada300609249eb9b187350087a2dd8e8af86858",
   "kind": "provisional",
   "kit": {
-    "url": "https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/be669a538462/LilyDesignKit-source.zip",
-    "sha256": "a33422a561970caacbad310c9caea55abda70af0ea84978dc185423d2f9f24a9",
-    "bytes": 584076,
+    "url": "https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios-1.8/lilydesign-files/cada30060924/LilyDesignKit-source.zip",
+    "sha256": "41111fb147de5b1806e4ffdc25ac88da196980c77a3abc6b6c0d1eacc100911a",
+    "bytes": 584810,
     "verifiedByDownload": true,
     "compiled": false
   },
