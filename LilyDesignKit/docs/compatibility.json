@@ -24,6 +24,16 @@
         "compile": "not run: the macOS job for this commit is queued on the runner",
         "simulator": "not run",
         "device": "not run"
+      },
+      {
+        "commit": "0df8ed6f8cda58f2bd6f7507f9869365e1e6a4b2",
+        "what": "v1.0.7, the release before it, tried with the same ZIP and no change to the design",
+        "sameZip": "the kit the Linux job packed for 36221093f07f, unpacked and installed as it is",
+        "plan": "passed",
+        "install": "passed: planned, installed and verified with the same composition anchors and the same profiles",
+        "verify": "passed",
+        "compile": "not run",
+        "note": "Nothing of the design was re-extracted and no profile was added for it: the two official versions differ, but not where the design composes or where the profiles correct it."
       }
     ],
     "minimumIOS": "26.0",
