@@ -50,6 +50,14 @@ def blocks(text):
         index = end
 
 
+def install_path(relative):
+    """The same mapping the installer uses: the design's directory, and the design's file name."""
+    folder, _, name = relative.rpartition("/")
+    stem, dot, extension = name.rpartition(".")
+    prefixed = "Design" + stem + dot + extension
+    return folder + "/" + prefixed if folder else prefixed
+
+
 def main():
     if len(sys.argv) != 3:
         raise SystemExit("usage: extension_blocks.py <adapted sources> <installed sources>")
@@ -67,7 +75,7 @@ def main():
                 if not type_name.startswith("Design"):
                     continue
                 checked += 1
-                target = os.path.join(installed, relative)
+                target = os.path.join(installed, install_path(relative))
                 if not os.path.isfile(target):
                     problems.append("%s: extension %s is in a file that is not installed" % (relative, type_name))
                     continue
