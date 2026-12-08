@@ -209,13 +209,28 @@ def main():
         problems.append("%s:%d uses %s, which is the host's own: the design's is Design%s"
                         % (leak["file"], leak["line"], leak["name"], leak["name"]))
 
+    # Every extension on a type the design declares, wherever it is declared. The installer settles a block on a
+    # *host* type member by member, so this list is what proves the two kinds are told apart: a block on
+    # `DesignAlbumColour` here must never be treated as a block on the host's `AlbumColour`.
+    extensions = []
+    if design_names:
+        for relative in sorted(files(adapted)):
+            text = open(os.path.join(adapted, relative), encoding="utf-8").read()
+            code, _literals, _comments = split(text)
+            for match in re.finditer(r"^[ \t]*(?:(?:public|internal|fileprivate|private|nonisolated)[ \t]+)*"
+                                     r"extension[ \t]+(Design[A-Za-z0-9_]*)", code, re.MULTILINE):
+                extensions.append({"file": relative, "type": match.group(1)})
+
     document = {
         "note": "The adaptation's own audit: identifiers may change, literals, numbers and comments may not. "
         "A difference here is a rename that reached too far, or an edit made to an adapted file by hand. It also "
-        "names every bare use of a name the design declares, because that use resolves to the host's own type.",
+        "names every bare use of a name the design declares, because that use resolves to the host's own type, and "
+        "every extension on a type the design declares — including one declared in another file, which the installer "
+        "must not mistake for the host's.",
         "filesChecked": checked,
         "designNamesUsed": len(used),
         "designNamesDeclared": len(declared),
+        "extensionsOnDesignTypes": extensions,
         "unprefixedUses": leaks,
         "unprefixedCritical": critical_leaks,
         "problems": problems,

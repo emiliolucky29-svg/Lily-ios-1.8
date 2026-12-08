@@ -110,6 +110,46 @@
       "count": 1,
       "why": "The same defect one file over: this switch listed every route the design knew, and the host's Route has gained yourFiles, replay, releaseRadar, folder, localPlaylist, the upload pages and more. A default gives those pages the design's own compact header and row bones, so a route the design never drew still opens with a skeleton that matches the page it is waiting for, and the next route the host adds does too.",
       "test": "the installer applies it once; the build compiles the switch"
+    },
+    {
+      "host": "default",
+      "id": "translation-is-three-states-now",
+      "file": "NowPlaying/PlayerMenu.swift",
+      "find": "                    Toggle(isOn: $settings.value.lyricsTranslation) {\n                        Label(\"Translation\", systemImage: \"translate\")\n                    }",
+      "replace": "                    // The host's translation is a choice of three, not a switch: off, under each line, or in its\n                    // place. The design's row keeps its place in the menu and offers all three.\n                    Picker(selection: $settings.value.lyricsTranslation) {\n                        Text(\"Off\").tag(LyricsTranslation.off)\n                        Text(\"Under each line\").tag(LyricsTranslation.under)\n                        Text(\"In place of it\").tag(LyricsTranslation.only)\n                    } label: {\n                        Label(\"Translation\", systemImage: \"translate\")\n                    }\n                    .pickerStyle(.menu)",
+      "count": 1,
+      "why": "Settings.lyricsTranslation stopped being a Bool: it is LyricsTranslation, one of off, under or only, because the host's lyrics can now stand in place of the original line. A Toggle cannot bind to that, so the design's row becomes the Picker its neighbouring Shuffle and Repeat rows already are, with the host's three states. No lyric view changes.",
+      "test": "the build compiles the binding against the host's enum; the three tags are its three cases"
+    },
+    {
+      "host": "default",
+      "id": "a-sleep-timer-counts-songs-now",
+      "file": "NowPlaying/PlayerMenu.swift",
+      "find": "        case .endOfSong: \"Sleep timer: end of this song\"\n        case nil: nil",
+      "replace": "        case .endOfSong: \"Sleep timer: end of this song\"\n        // The host counts songs as well as ending with this one, so a count says where it is.\n        case .songs(let left): \"Sleep timer: \\(left) songs\"\n        case nil: nil",
+      "count": 1,
+      "why": "The host's SleepTimer has two cases, .at(Date) and .songs(Int), with .endOfSong a name for songs(1). The design switched over .at, .endOfSong and nil, which was exhaustive for the enum it knew and is not for this one; a count now reads where it is.",
+      "test": "the build compiles the switch; the host's two cases and nil are all covered"
+    },
+    {
+      "host": "default",
+      "id": "the-bar-cannot-say-a-blend-is-running",
+      "file": "NowPlaying/PlayerBar.swift",
+      "find": "        if showsMixing, app.player.isMixing {\n            Text(\"Mixing\")\n        } else if app.player.isBuffering {\n            Text(\"Loading\")\n        }",
+      "replace": "        // The host publishes no \"a blend is running\" state of its own, and this bar never says \"Mixing\" for a\n        // transition that is merely switched on, so the label waits for a host that can say when one is.\n        if app.player.isBuffering {\n            Text(\"Loading\")\n        }",
+      "count": 1,
+      "why": "The design's player had `isMixing` on its PlayerController: whether a blend between two songs is actually under way. The host's controller has no such published state, and its own bar shows no equivalent. The design's comment is explicit that \"Mixing\" is never shown for a transition that is merely switched on, so the honest change is to stop showing it rather than show it wrongly — the Loading state, which the host does publish, stays.",
+      "test": "the build compiles the branch; the removal is recorded here and in Sources/LilyDesign/Resources/feature-coverage.json"
+    },
+    {
+      "host": "default",
+      "id": "the-anchors-measured-once",
+      "file": "NowPlaying/PlayerPhonePresentation.swift",
+      "find": "                    let frames = anchors.mapValues { space[$0] }",
+      "replace": "                    // Typed, as the untyped closure is one expression too many for the type checker.\n                    let frames: [DesignPlayerHeroSlot: CGRect] = anchors.mapValues { space[$0] }",
+      "count": 1,
+      "why": "The compiler gave up on this view with \"unable to type-check this expression in reasonable time\", naming the GeometryReader that maps the anchors into frames. Naming the dictionary's type is the smallest change that lets it through, and it is the type the closure was already producing — no behaviour, no layout and no number changes.",
+      "test": "the build compiles the view"
     }
   ]
 }

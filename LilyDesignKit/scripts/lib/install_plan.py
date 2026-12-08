@@ -664,6 +664,16 @@ def build_plan(host):
     profiled = []
     profiles = load_profiles(host_commit)
 
+    # Every type the design declares, across the whole adapted tree, so an extension on one of the design's own
+    # types is never mistaken for an extension on the host's. It was per file until the build said otherwise:
+    # `extension AlbumColour` lives in AlbumAppearance.swift and `struct AlbumColour` in AlbumPalette.swift, so the
+    # block looked foreign and its `color` — a member the host happens to declare somewhere too — was dropped.
+    design_types = set()
+    for relative, _digest in records:
+        if relative in not_installed or relative in exclusions:
+            continue
+        design_types |= set(declared_types(read_text(os.path.join(adapted_root, relative))))
+
     for relative, _digest in records:
         if relative in not_installed:
             left_out.append({"path": relative, "why": not_installed[relative]})
@@ -675,8 +685,7 @@ def build_plan(host):
         # a design file left out because the host has an identical copy would leave the design's other files
         # referring to a Design… type that nothing declares.
         text = read_text(os.path.join(adapted_root, relative))
-        own = declared_types(text)
-        resolved, dropped, kept, empty = resolve_host_members(text, own, host)
+        resolved, dropped, kept, empty = resolve_host_members(text, design_types, host)
         if dropped or kept:
             settled.append({"file": relative, "dropped": dropped, "kept": kept})
         # A profile edit is a version-specific correction, applied after the mechanical adaptation and
