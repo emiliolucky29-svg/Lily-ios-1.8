@@ -22,6 +22,18 @@ kits, at one address that each run overwrote:
 
 Neither is compiled. Both were packed by the Linux job, which needs no Xcode.
 
+The kit for `fba2f72` is the one this round delivered, and its address does not change:
+
+```
+https://raw.githubusercontent.com/emiliolucky29-svg/Lily-ios/lilydesign-files/fba2f72e7ed6/LilyDesignKit-source.zip
+SHA-256 95b7112c44da20b32ed24f4387175340ccdb17be11fcf558c4747827b31da65f, 562,789 bytes
+```
+
+It was uploaded, then downloaded from exactly that address and compared byte for byte before the link was
+printed. It holds the design's 91 files, the 89 that are installed, two exclusions with their reasons, seven
+profiles, and the adapter with `DesignHostEntries`. It is the kit the macOS job for that commit installs and
+builds; whether it builds is the one thing this link does not say.
+
 ## What the Linux job proved, on `36221093f07f0f1d97b1bba52baf3bfa2191c268`
 
 | Step | Result |
@@ -93,7 +105,25 @@ Three separate causes, all recorded in `docs/runner-environment.md`:
 `macos-latest` is not an alternative: it has Xcode 26.6 and no iOS 27 SDK, and `NowPlayingScreen` uses
 `ArrangementView` and `.arrangementViewStyle(.split)`, which do not exist there.
 
-## What is still open
+## The nine capabilities the design's screens did not reach
+
+Run 47955936974 installed all seven of these into a real official checkout and verified the result. Each is the
+host's own implementation, reached by the host's own route, method or sheet; none is reimplemented and none of the
+design's views is edited to reach it.
+
+| Capability | What reaches it now | Stage |
+|---|---|---|
+| replay | a row in the adapter's `DesignHostEntries`, onto `.replay` | wired, installed; not compiled, not run |
+| folders | a row per folder, onto `.folder(id)` | wired, installed; not compiled, not run |
+| library imports | a row onto `.yourFiles`, the host's own import button beside it, and Replay's history import with it | wired, installed; not compiled, not run |
+| release radar | a row onto `.releaseRadar` | wired, installed; not compiled, not run |
+| playlist import | the host's `ImportPlaylistButton` in the design's Library lead | wired, installed; not compiled, not run |
+| lyric card | a row in the design's player menu, the host's `shareLyrics`, the host's own sheet on our screen | wired, installed; not compiled, not run |
+| lyric video | the same row and sheet: `LyricFormat.video` is one choice in that sheet | wired, installed; not compiled, not run |
+| chapters | the host's `ChaptersPanel`, drawn by its lyrics panel for an episode | not wired: it is not a menu row in the host, and our panel is the design's |
+| top bar | the host's `NowPlayingTopBar` | deliberately replaced by the design's handle and header; it stays compiled and the official player, which Settings previews, still draws it |
+
+## What this round delivered, and what it did not
 
 - No finished build, so no IPA and no `build-info.json` for this round.
 - No simulator run, no capture, no frame timing: the lyrics cascade, the springs and the marquee are the design's

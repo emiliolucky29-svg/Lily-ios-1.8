@@ -48,6 +48,11 @@ published either way — a last step now decides the job's status from those out
 
 The official app's own tests and the official lint passed in that run.
 
+The fix itself is now checked where the error was: the installer's tests run on the adapted tree, and in run
+47955936974 they passed the two that name it — `extension RGB is gone`, `extension Color is gone`, `no line holds
+a modifier on its own`, and `the file ends with a declaration's closing brace`. That is the defect the compiler
+named, gone from the tree that is installed, rather than the same file left as it was.
+
 ## The Linux checks, on the real official checkout
 
 Run on `ubuntu-latest` against `Visxoz/Lily-ios` at `36221093f07f0f1d97b1bba52baf3bfa2191c268`:
