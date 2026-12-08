@@ -227,6 +227,27 @@ grep -q 'DesignLibraryScreen()' "$host/App/Sources/Shell/RootView.swift" && ok "
 [[ $(git -C "$host" show HEAD:App/Sources/Theme/Theme.swift | shasum -a 256) == $(shasum -a 256 < "$host/App/Sources/Theme/Theme.swift") ]] \
     && ok "the official Theme is untouched" || bad "the official Theme changed"
 
+note "A free function the host also declares carries the design's prefix"
+# The third real build's error: `ambiguous use of 'pulledPastTop'` in the host's own ChaptersPanel and
+# LyricsPanel. Swift merges the module's global scope, so a design helper with the host's name is not a
+# redeclaration — it is an ambiguity at every call site, and only the design's side may be renamed.
+adapted_side="$here/Adapted/App/Sources/NowPlaying/SidePanel.swift"
+if [[ -f $adapted_side ]]; then
+    grep -q '^func DesignPulledPastTop' "$adapted_side" && ok "the helper is declared under the design's name" \
+        || bad "the adapted SidePanel does not declare DesignPulledPastTop"
+    grep -q '^func pulledPastTop' "$adapted_side" && bad "the helper still keeps the host's name" \
+        || ok "the host's name is not declared by the design"
+else
+    bad "Adapted/App/Sources/NowPlaying/SidePanel.swift is missing"
+fi
+stale=$(grep -rln '\bpulledPastTop' "$here/Adapted/App/Sources" | wc -l | tr -d ' ')
+[[ $stale -eq 0 ]] && ok "no adapted file still names the host's function" \
+    || bad "$stale adapted file(s) still call pulledPastTop"
+refs=$(grep -ro '\bDesignPulledPastTop' "$here/Adapted/App/Sources" | wc -l | tr -d ' ')
+# One declaration and four call sites: LyricsPanel twice, UpNextPanel, QueuePanel and the declaration.
+[[ $refs -ge 5 ]] && ok "$refs reference(s) to DesignPulledPastTop, so the call sites moved with it" \
+    || bad "only $refs reference(s) to DesignPulledPastTop: a call site was left behind"
+
 note "No installed file shares its name with another: one .stringsdata per file name"
 # Swift writes one `.stringsdata` per source file, named after the file, and Xcode compiles them into one
 # directory. Two source files of the same base name in one target therefore fail with "Multiple commands

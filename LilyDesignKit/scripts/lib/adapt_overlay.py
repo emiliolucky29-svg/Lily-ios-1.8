@@ -52,6 +52,17 @@ EXTENSION = re.compile(
     re.MULTILINE,
 )
 
+# A top-level free function. Swift merges the module's global scope, so one name declared here and in the
+# host is not a redeclaration — it is an ambiguity at every call site, which is what the third real build
+# reported twice: `ambiguous use of 'pulledPastTop'` in the host's own ChaptersPanel and LyricsPanel, both
+# of them calling the host's copy of a helper our SidePanel.swift also declares.
+FREE_FUNCTION = re.compile(
+    r"^[ \t]*(?:@[A-Za-z_][A-Za-z0-9_]*(?:\([^)]*\))?[ \t]+)*"
+    r"(?:(?:public|internal|package|nonisolated|final|open)[ \t]+)*"
+    r"func[ \t]+([A-Za-z_][A-Za-z0-9_]*)",
+    re.MULTILINE,
+)
+
 # Members the official Theme.swift also declares, per block the design's copy repeats.
 REPEATED_EXTENSIONS = [
     ("extension RGB", "RGB", {"white", "black", "mixed", "darker"}),
@@ -148,6 +159,17 @@ def top_level_mask(src):
 def declared_types(src):
     top = top_level_mask(src)
     return [match.group(2) for match in DECLARATION.finditer(src) if top[match.start(2)]]
+
+
+def declared_functions(src):
+    """Top-level free functions, which live in the module's one global scope beside the host's."""
+    top = top_level_mask(src)
+    return [match.group(1) for match in FREE_FUNCTION.finditer(src) if top[match.start(1)]]
+
+
+def prefixed(name):
+    """The design's own name for `name`: the prefix, then a capital, as the design writes its types."""
+    return "Design" + name[:1].upper() + name[1:]
 
 
 def extensions_of_foreign_types(src, own):
@@ -356,9 +378,16 @@ def main():
                 raise SystemExit(
                     "adapt_overlay: %s declares %s, which cannot be given the design's prefix" % (relative, name)
                 )
-            if name in mapping and mapping[name] != "Design" + name:
+            if name in mapping and mapping[name] != prefixed(name):
                 raise SystemExit("adapt_overlay: %s is declared in both %s and %s" % (name, owners[name], relative))
-            mapping[name] = "Design" + name
+            mapping[name] = prefixed(name)
+            owners.setdefault(name, relative)
+        for name in declared_functions(read(path)):
+            if name.startswith("Design"):
+                continue
+            if name in mapping and mapping[name] != prefixed(name):
+                raise SystemExit("adapt_overlay: %s is declared in both %s and %s" % (name, owners[name], relative))
+            mapping[name] = prefixed(name)
             owners.setdefault(name, relative)
 
     pattern = re.compile(
@@ -383,34 +412,38 @@ def main():
     seen = {}
     duplicates = []
     for relative, _path in files:
-        for name in declared_types(read(os.path.join(destination, relative))):
+        text = read(os.path.join(destination, relative))
+        for name in declared_types(text) + declared_functions(text):
             if name in seen:
                 duplicates.append("%s (%s, %s)" % (name, seen[name], relative))
             seen[name] = relative
     if duplicates:
         raise SystemExit("adapt_overlay: these names are declared twice: " + "; ".join(duplicates))
 
+    function_names = {name for _relative, path in files for name in declared_functions(read(path))}
     document = {
-        "note": "Every difference between Overlay/ and Adapted/. Applied by scripts/adapt-lily-design.sh: each type "
-        "the design declares at a file's top level is given the design's prefix, and the theme file's repeated "
-        "extensions are removed. Nothing else differs: no layout, no animation, no gesture, no number, no member. "
-        "Members the design adds to the host's own types are settled against the host by the installer, which is "
-        "the only step that has both trees.",
+        "note": "Every difference between Overlay/ and Adapted/. Applied by scripts/adapt-lily-design.sh: each type and "
+        "each free function the design declares at a file's top level is given the design's prefix, and the theme "
+        "file's repeated extensions are removed. Nothing else differs: no layout, no animation, no gesture, no "
+        "number, no member. Members the design adds to the host's own types are settled against the host by the "
+        "installer, which is the only step that has both trees.",
         "renames": {name: mapping[name] for name in sorted(mapping)},
         "files": changed,
         "removedDesignSymbols": sorted(set(removed)),
         "notAdapted": left_out,
         "counts": {
             "files": len(files),
-            "renamedTypes": len(mapping),
+            "renamedNames": len(mapping),
+            "renamedFunctions": len(function_names & set(mapping)),
             "changedFiles": len(changed),
             "notAdapted": len(left_out),
         },
     }
     write(report_path, json.dumps(document, indent=2) + "\n")
     print(
-        "adapt_overlay: %d file(s) adapted, %d type(s) prefixed, %d file(s) changed, %d left to the host"
-        % (len(files), len(mapping), len(changed), len(left_out))
+        "adapt_overlay: %d file(s) adapted, %d name(s) prefixed (%d free function(s)), %d file(s) changed, "
+        "%d left to the host"
+        % (len(files), len(mapping), len(function_names & set(mapping)), len(changed), len(left_out))
     )
 
 

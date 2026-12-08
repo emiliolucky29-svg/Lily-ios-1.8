@@ -29,18 +29,19 @@ the connections that make it run on the official app's services.
 
 ## Installing into a clean Lily
 
-The whole thing runs on GitHub, from the Actions tab, with no Mac and no terminal:
+The whole thing runs on GitHub, with no Mac and no terminal. The kit carries no workflow of its own: the two that
+build it are at the repository's root, and they are the ones that were actually run.
 
-1. Actions ▸ **Build Custom Lily** ▸ Run workflow.
-2. **upstream ref** — the official commit, branch or tag to build against (`main`, `v1.0.7`, `0df8ed6`).
-3. **design ref** — our checkpoint (`0d9bbf8`), the commit the design is read from.
-4. Run it. It clones the official app fresh, extracts the design from the checkpoint, verifies every file byte for byte,
-   installs, lints, runs both test suites, builds with the official CI's own invocations, and packages an unsigned
-   reference IPA. Everything lands on the run's page as downloads:
+1. **Actions ▸ Lily design kit checks** (Linux, about a minute) runs on every push to `integration/*`: it extracts the
+   design from the checkpoint, adapts it, runs the installer's checks, plans and installs into a real official
+   checkout, verifies, installs a second time, inventories all 91 files, packs the ZIP and publishes it under a path
+   named after the commit. The same ZIP is then tried on `v1.0.7`.
+2. **Actions ▸ Lily design delivery** (macOS, `xcode-27`) takes that ZIP, installs it, runs the kit's tests and the
+   official ones, lints, builds, packages an unsigned test IPA, and proves the ZIP again by building it in a second
+   clean checkout. Both are keyed by the commit, so a push never replaces a delivery that is waiting.
 
-   - **LilyDesignKit-source** — the kit's ZIP with its `.sha256`, the compatibility report, and every log.
-   - **Lily-Custom-Unsigned** — the app with the design in it, unsigned, with its checksum. Sign it with AltStore,
-     SideStore or Feather to install it.
+Everything the run makes is on its page as an artifact, and its links are recorded on the `lilydesign-deliveries`
+branch, one file per commit.
 
 Or by hand, on a machine with a shell:
 
@@ -48,11 +49,12 @@ Or by hand, on a machine with a shell:
 git clone https://github.com/Visxoz/Lily-ios.git ../Lily-official
 cd ../Lily-official && git checkout <the commit you mean to test>
 
-LilyDesignKit/scripts/extract-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
-LilyDesignKit/scripts/inventory-lily-design.sh --repo ../Lily-custom --ref 0d9bbf8
-LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official --dry-run
-LilyDesignKit/scripts/install-lily-design.sh --host ../Lily-official
+bash ../LilyDesignKit/scripts/build-custom-lily.sh --upstream-ref <the same commit>
 ```
+
+`scripts/build-custom-lily.sh` does the lot: clone, adapt from `Overlay/`, plan, install, verify, install again, the
+kit's tests, the installer's checks, the official tests, the lint, the build and the IPA, and writes `build-info.json`.
+`--no-build` stops before Xcode.
 
 The installer never removes a directory and never replaces an official file. Each of the design's files is added under
 `App/Sources/LilyDesign`, with the design's own type names and file names, and only two official files are edited — at
