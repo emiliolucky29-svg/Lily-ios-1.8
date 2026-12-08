@@ -32,11 +32,12 @@ struct DesignMetricsTests {
 
 struct FeatureCoverageTests {
     /// The record the kit ships must describe every surface it claims, and every entry must name where it is reached
-    /// from. A surface added to the design without an entry fails here rather than passing unnoticed.
+    /// from and which stages it has actually reached. A surface added to the design without an entry fails here rather
+    /// than passing unnoticed.
     @Test func everySurfaceHasAnEntryWithAnEntryPoint() throws {
         let coverage = try Self.coverage()
-        let states = Set((coverage["states"] as? [String: Any] ?? [:]).keys)
-        #expect(!states.isEmpty)
+        let stages = Set((coverage["stages"] as? [String: Any] ?? [:]).keys)
+        #expect(!stages.isEmpty)
         let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
         #expect(!surfaces.isEmpty)
         let names = Set(surfaces.compactMap { $0["surface"] as? String })
@@ -46,32 +47,63 @@ struct FeatureCoverageTests {
         for surface in surfaces {
             let name = surface["surface"] as? String ?? "?"
             #expect((surface["entryPoint"] as? String)?.isEmpty == false, "\(name) has no entry point")
-            let state = surface["state"] as? String ?? ""
-            #expect(states.contains(state), "\(name) has the unknown state '\(state)'")
+            #expect((surface["files"] as? [String])?.isEmpty == false, "\(name) names no files")
             let actions = surface["actions"] as? [[String: Any]] ?? []
             #expect(!actions.isEmpty, "\(name) names no actions")
             for action in actions {
                 let label = action["name"] as? String ?? "?"
                 #expect((action["entry"] as? String)?.isEmpty == false, "\(name).\(label) has no entry")
-                let actionState = action["state"] as? String ?? ""
-                #expect(states.contains(actionState), "\(name).\(label) has the unknown state '\(actionState)'")
+                let claimed = action["stages"] as? [String] ?? []
+                #expect(!claimed.isEmpty, "\(name).\(label) claims no stage at all")
+                for stage in claimed {
+                    #expect(stages.contains(stage), "\(name).\(label) has the unknown stage '\(stage)'")
+                }
             }
         }
     }
 
-    /// A capability the design does not reach is a decision, and it has to be written down. This is the check that a
-    /// surface whose own screen replaces an official one still names what the official screen could do.
-    @Test func everyReplacedSurfaceNamesWhatItDoesNotReach() throws {
+    /// The record says in one place whether a real build has compiled the design. Nothing may be marked `compiled`
+    /// or `reachable` while it says none has: those two words mean a build and a run, and a document that claimed
+    /// them from a file's existence would be the exact overclaim this kit is written to avoid.
+    @Test func nothingClaimsABuildOrARunBeforeThereIsOne() throws {
+        let coverage = try Self.coverage()
+        let compiled = try #require(coverage["compiled"] as? [String: Any])
+        let any = try #require(compiled["any"] as? Bool)
+        let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
+        for surface in surfaces {
+            let name = surface["surface"] as? String ?? "?"
+            for action in surface["actions"] as? [[String: Any]] ?? [] {
+                let label = action["name"] as? String ?? "?"
+                let claimed = action["stages"] as? [String] ?? []
+                if !any {
+                    #expect(!claimed.contains("compiled"), "\(name).\(label) claims compiled while no build has")
+                    #expect(!claimed.contains("reachable"), "\(name).\(label) claims reachable while nothing has run")
+                    #expect(!claimed.contains("tested"), "\(name).\(label) claims tested while nothing has run")
+                }
+            }
+        }
+    }
+
+    /// A capability our own screen does not reach is a decision, and it has to be written down with its reason. This
+    /// is also the check that the record cannot quietly empty itself: official main has moved beyond the design's
+    /// base, so something is always unreached.
+    @Test func everyCapabilityNotWiredSaysWhy() throws {
         let coverage = try Self.coverage()
         let surfaces = try #require(coverage["surfaces"] as? [[String: Any]])
-        let withGaps = surfaces.filter { surface in
-            (surface["actions"] as? [[String: Any]] ?? []).contains { $0["state"] as? String == "hostOnly" }
-        }
-        #expect(!withGaps.isEmpty, "no surface records a hostOnly gap: official main has moved beyond our base, so some must exist")
-        for surface in withGaps {
+        var notWired = 0
+        for surface in surfaces {
             let name = surface["surface"] as? String ?? "?"
-            #expect((surface["files"] as? [String])?.isEmpty == false, "\(name) names no files")
+            for action in surface["actions"] as? [[String: Any]] ?? [] {
+                let claimed = action["stages"] as? [String] ?? []
+                guard claimed.contains("notWired") else { continue }
+                notWired += 1
+                #expect(
+                    (action["why"] as? String)?.isEmpty == false,
+                    "\(name).\(action["name"] as? String ?? "?") is not wired and says no why"
+                )
+            }
         }
+        #expect(notWired > 0, "official main has moved beyond our base, so something must be recorded as not wired")
     }
 
     private static func coverage() throws -> [String: Any] {
