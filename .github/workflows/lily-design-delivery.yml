@@ -460,3 +460,94 @@ jobs:
             exit 1
           fi
           echo 'Build, IPA, the ZIP gate and the kit tests all passed.' | tee -a "$GITHUB_STEP_SUMMARY"
+
+
+  # The same ZIP, on the release before the one it is built on. Installing and verifying it there is the Linux
+  # job's work; compiling it there is the only thing that makes "portable" a claim rather than a hope. It runs only
+  # when the delivery above built, because a second red build of the same kit tells nobody anything new — and it
+  # installs from the artifact this run already made, so it is the same bytes, not a second pack of them.
+  second-reference:
+    name: The same ZIP, compiled on v1.0.7
+    needs: deliver
+    if: ${{ needs.deliver.result == 'success' }}
+    runs-on: xcode-27
+    timeout-minutes: 120
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Take this run's ZIP, which is the one that built
+        id: kit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/from-run"
+          gh run download "$GITHUB_RUN_ID" --repo "$GITHUB_REPOSITORY" \
+            --name LilyDesign-delivery --dir "$RUNNER_TEMP/from-run"
+          cp "$RUNNER_TEMP/from-run/LilyDesignKit-source.zip" "$RUNNER_TEMP/LilyDesignKit-source.zip"
+          sha=$(shasum -a 256 "$RUNNER_TEMP/LilyDesignKit-source.zip" | cut -d' ' -f1)
+          echo "sha256=$sha" >> "$GITHUB_OUTPUT"
+          echo "the same ZIP: $sha" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install it into the release before, and build
+        id: second
+        env:
+          UPSTREAM_REF: 0df8ed6f8cda58f2bd6f7507f9869365e1e6a4b2
+        run: |
+          set -euo pipefail
+          scratch="$RUNNER_TEMP/second"
+          mkdir -p "$scratch"
+          unzip -q "$RUNNER_TEMP/LilyDesignKit-source.zip" -d "$scratch"
+          kit="$scratch/$(basename "$KIT")"
+          git clone --quiet "$OFFICIAL" "$scratch/host"
+          git -C "$scratch/host" checkout --quiet "$UPSTREAM_REF"
+          commit=$(git -C "$scratch/host" rev-parse HEAD)
+          echo "second=$commit" >> "$GITHUB_OUTPUT"
+          echo "official ${commit:0:12} (v1.0.7)" | tee -a "$GITHUB_STEP_SUMMARY"
+          bash "$kit/scripts/install-lily-design.sh" --host "$scratch/host" 2>&1 | tee "$RUNNER_TEMP/second-install.log"
+          bash "$kit/scripts/verify-lily-design.sh" --host "$scratch/host" 2>&1 | tee -a "$RUNNER_TEMP/second-install.log"
+          cd "$scratch/host"
+          xcodebuild -project "$PROJECT" -scheme "$SCHEME" -configuration Debug \
+            -destination 'generic/platform=iOS Simulator' -derivedDataPath "$scratch/DerivedData" \
+            ARCHS=arm64 CODE_SIGNING_ALLOWED=NO COMPILER_INDEX_STORE_ENABLE=NO \
+            SWIFT_TREAT_WARNINGS_AS_ERRORS=YES GCC_TREAT_WARNINGS_AS_ERRORS=YES \
+            build -quiet > "$RUNNER_TEMP/second-build.log" 2>&1
+          echo 'the same ZIP installs and compiles on v1.0.7' | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Record what the second version did
+        if: always()
+        env:
+          SECOND: ${{ steps.second.outputs.second }}
+          KIT_SHA: ${{ steps.kit.outputs.sha256 }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/record"
+          jq -n --arg at "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+                --arg second "${SECOND:-unknown}" --arg kit "${KIT_SHA:-unknown}" \
+                --arg run "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" \
+                --arg result "${{ steps.second.outcome }}" \
+                '{at: $at, run: $run, kind: "second-reference", secondCommit: $second, sameZipSha256: $kit,
+                  installed: ($result == "success"), compiled: ($result == "success"), result: $result}' \
+            > "$RUNNER_TEMP/record/second.json"
+          cp "$RUNNER_TEMP/record/second.json" "$RUNNER_TEMP/record/second-$(git rev-parse --short=12 HEAD).json"
+          RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
+            bash "$KIT/scripts/record-on-branch.sh" \
+              --file "$RUNNER_TEMP/record/second.json" \
+              --branch lilydesign-reuse \
+              --message "Second reference for $(git rev-parse --short=12 HEAD)"
+
+      - name: Keep the second version's log
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: LilyDesign-second-reference
+          path: |
+            ${{ runner.temp }}/second-install.log
+            ${{ runner.temp }}/second-build.log
+          if-no-files-found: warn
+          retention-days: 30

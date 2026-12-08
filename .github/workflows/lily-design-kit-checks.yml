@@ -113,6 +113,18 @@ jobs:
             "$RUNNER_TEMP/host-api.json" 2>&1 | tee "$RUNNER_TEMP/audit.log" || true
           { echo '### Host API audit'; echo '```'; cat "$RUNNER_TEMP/audit.log"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
 
+      - name: The two files left to the host, held to the design's behaviour
+        run: |
+          set -euo pipefail
+          # ScaledFont and PageModel are not installed, so nothing compiles them against the design. This reads
+          # both trees and compares bodies, the private ViewModifier, the twelve-point type scale, and every member
+          # the design's page views drive — a different table or a dropped member is a silent change no compiler
+          # reports, and it stops the run here instead.
+          python3 "$KIT/scripts/lib/host_equivalence_audit.py" "$KIT" "$PWD/$HOST" \
+            "$RUNNER_TEMP/host-equivalence.json" 2>&1 | tee "$RUNNER_TEMP/equivalence.log"
+          { echo '### Left to the host'; echo '```'; cat "$RUNNER_TEMP/equivalence.log"; echo '```'; } \
+            >> "$GITHUB_STEP_SUMMARY"
+
       - name: Plan the install against the real host, and prove the dry run changes nothing
         id: plan
         run: |
@@ -272,6 +284,7 @@ jobs:
             ${{ runner.temp }}/install-plan.json
             ${{ runner.temp }}/file-inventory.json
             ${{ runner.temp }}/host-api.json
+            ${{ runner.temp }}/host-equivalence.json
             ${{ runner.temp }}/rename-audit.json
             ${{ runner.temp }}/*.log
           if-no-files-found: warn

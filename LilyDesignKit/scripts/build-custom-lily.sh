@@ -97,6 +97,12 @@ after=$(cd "$host" && find . -path ./.git -prune -o -type f -print0 | sort -z | 
 [[ $before == "$after" ]] || fail "the dry run changed the host"
 echo "the host is unchanged by the dry run"
 
+step "The two files left to the host are still the design's"
+# ScaledFont and PageModel are not installed, so nothing compiles them against the design. This compares their
+# bodies, the private ViewModifier, the type scale, and every member the design's page views drive.
+python3 "$here/scripts/lib/host_equivalence_audit.py" "$here" "$host" "$out/host-equivalence.json" \
+    | tee "$out/equivalence.log"
+
 step "Install, verify, and install again"
 bash "$here/scripts/install-lily-design.sh" --host "$host" | tee "$out/install.log"
 bash "$here/scripts/verify-lily-design.sh" --host "$host" | tee "$out/verify.log"
