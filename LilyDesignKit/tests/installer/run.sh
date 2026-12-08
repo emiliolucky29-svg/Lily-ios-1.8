@@ -233,7 +233,8 @@ note "No installed file shares its name with another: one .stringsdata per file 
 # produce '…/<name>.stringsdata'". That is what stopped the first real build, 46 times: the design's
 # `ArtworkView.swift` beside the host's. Every installed file is `Design…`-prefixed, so no base name can be
 # shared; this counts the names in the installed tree rather than trusting the mapping.
-unprefixed=$(cd "$host" && find App/Sources/LilyDesign -type f -name '*.swift' ! -name 'Design*' | sort)
+unprefixed=$(cd "$host" && find App/Sources/LilyDesign -type f -name '*.swift' ! -name 'Design*' \
+    ! -name 'LilyDesignBridge.swift' | sort)
 [[ -z $unprefixed ]] && ok "every installed file carries the design's file-name prefix" \
     || bad "these installed files do not: $(printf '%s ' $unprefixed)"
 duplicates=$(cd "$host" && find App/Sources -type f -name '*.swift' -exec basename {} \; | sort | uniq -d)

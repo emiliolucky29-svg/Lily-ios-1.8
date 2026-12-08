@@ -231,6 +231,11 @@ jobs:
           set -euo pipefail
           at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           mkdir -p "$RUNNER_TEMP/record"
+          # Empty when the publish step was skipped, which happens when a step before it failed. `tonumber?` on an
+          # empty string yields nothing at all, and a value that is nothing makes jq print nothing: the record was
+          # written empty and the branch step then had no file. A number is what the record takes.
+          bytes="${{ steps.publish.outputs.KIT_BYTES }}"
+          [[ ${bytes:-} =~ ^[0-9]+$ ]] || bytes=0
           plan='{}'
           [[ -s $RUNNER_TEMP/install-plan.json ]] && plan=$(jq '{counts, notInstalled: (.notInstalled | length)}' "$RUNNER_TEMP/install-plan.json")
           inventory='{}'
@@ -241,12 +246,14 @@ jobs:
             --arg kitCommit "$(git rev-parse HEAD)" \
             --arg url "${{ steps.publish.outputs.KIT_URL }}" \
             --arg sha "${{ steps.publish.outputs.KIT_SHA256 }}" \
-            --arg bytes "${{ steps.publish.outputs.KIT_BYTES }}" \
+            --argjson bytes "$bytes" \
             --argjson plan "$plan" --argjson inventory "$inventory" \
             '{at: $at, run: $run, upstream: $upstream, kitCommit: $kitCommit, kind: "provisional",
-              kit: {url: $url, sha256: $sha, bytes: ($bytes | tonumber?),
+              kit: {url: $url, sha256: $sha, bytes: $bytes,
                     verifiedByDownload: ($url != ""), compiled: false},
               installPlan: $plan, inventory: $inventory}' > "$RUNNER_TEMP/record/provisional.json"
+          [[ -s $RUNNER_TEMP/record/provisional.json ]] \
+            || { echo '::error::the record was written empty'; exit 1; }
           # Added to the branch, not pushed over it: a record an earlier run wrote stays where it is.
           RECORD_GIT_REMOTE="https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" \
             bash "$KIT/scripts/record-on-branch.sh" \
