@@ -153,9 +153,16 @@ jobs:
                   --name LilyDesign-kit-checks --dir "$RUNNER_TEMP/from-linux" 2>/dev/null \
              && [[ -s $RUNNER_TEMP/from-linux/LilyDesignKit-source.zip ]]; then
             cp "$RUNNER_TEMP/from-linux/LilyDesignKit-source.zip" "$RUNNER_TEMP/LilyDesignKit-source.zip"
+            echo "packedBy=linux" >> "$GITHUB_OUTPUT"
             echo "source=the Linux job's artifact from run $linux_run" | tee -a "$GITHUB_STEP_SUMMARY"
           else
-            echo "the Linux job's artifact is not there yet; packing the same sources here" | tee -a "$GITHUB_STEP_SUMMARY"
+            # A second packer makes a second set of bytes for the same sources, because a zip stores each file's
+            # timestamp: that is why two hashes have been reported for what looked like one kit. This ZIP is
+            # therefore named as one this runner packed, in the record and in its manifest, rather than passed off
+            # as the Linux job's.
+            echo "packedBy=mac" >> "$GITHUB_OUTPUT"
+            echo "the Linux job's artifact is not there yet; packing the same sources here, and saying so" \
+              | tee -a "$GITHUB_STEP_SUMMARY"
             bash "$KIT/scripts/package-lily-design.sh" --output "$RUNNER_TEMP/LilyDesignKit-source.zip" \
               2>&1 | tee "$RUNNER_TEMP/package.log"
           fi
@@ -404,11 +411,12 @@ jobs:
             --arg hostTests "${HOST_TESTS:-not run}" --arg lint "${LINT:-not run}" \
             --arg ipa "${IPA:-not run}" --arg gate "${GATE:-not run}" \
             --arg version "0.4.0" --arg xcode "$xcode" --arg swift "$swift_version" --arg sdk "$sdk" \
+            --arg packedBy "${{ steps.kit.outputs.packedBy }}" \
             --argjson kitBytes "$kit_bytes" --argjson ipaBytes "$ipa_bytes" \
             --argjson downloads "$downloads" --argjson errors "$errors" \
             '{at: $at, run: $run, kitVersion: $version, kitCommit: $kit, designSource: $design, upstream: $upstream,
               toolchain: {xcode: $xcode, swift: $swift, iphoneosSDK: $sdk, runner: "xcode-27"},
-              sizes: {kitZip: $kitBytes, ipa: $ipaBytes},
+              sizes: {kitZip: $kitBytes, ipa: $ipaBytes}, packedBy: $packedBy,
               outcomes: {build: $build, kitTests: $kitTests, hostTests: $hostTests, lint: $lint,
                          ipa: $ipa, zipGate: $gate},
               downloads: $downloads, compilerErrors: $errors}' > "$RUNNER_TEMP/record/links.json"
