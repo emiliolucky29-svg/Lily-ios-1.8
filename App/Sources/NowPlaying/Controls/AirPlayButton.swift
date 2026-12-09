@@ -1,12 +1,19 @@
 import AVKit
 import SwiftUI
 
-/// The app's icon under an invisible system route picker, as iOS offers no other way to open it.
+/// The app's own glyph under an invisible system route picker, as iOS offers no other way to open it.
 struct AirPlayButton: View {
+    @Environment(\.theme) private var theme
+
     var body: some View {
-        IconLabel(icon: .airplay, size: 44, iconSize: 22)
-            .accessibilityHidden(true)
+        Image(systemName: "airplay.audio")
+            .font(.system(size: 19, weight: .semibold))
+            .foregroundStyle(theme.text)
+            .frame(width: 44, height: 44)
+            .contentShape(Circle())
             .overlay { RoutePicker() }
+            // The picker speaks for itself; the picture is only the look of it.
+            .accessibilityHidden(true)
     }
 }
 

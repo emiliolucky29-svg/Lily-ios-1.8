@@ -3,7 +3,7 @@ import YTMCore
 
 /// Decoded at the player's shared size, which is fetched ahead with the song.
 struct LargeArtwork: View {
-    static let radius: CGFloat = 8
+    static let radius: CGFloat = 12
     /// How far a drag, or a flick's predicted end, must carry the artwork to skip.
     private static let skipDistance: CGFloat = 100
 
@@ -12,6 +12,12 @@ struct LargeArtwork: View {
     let moves: Bool
     /// The pager's tall clip stands in for it; only the image goes, so the page keeps its place and its action.
     var stillHidden = false
+    /// Presentation-only parameters used by the persistent phone hero. Defaults preserve the other layouts.
+    var cornerRadius: CGFloat = LargeArtwork.radius
+    var shadowOpacity = 1.0
+    var motionOpacity = 1.0
+    var motionActive = true
+    var swipeEnabled = true
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -21,14 +27,15 @@ struct LargeArtwork: View {
     var body: some View {
         GeometryReader { space in
             let edge = min(space.size.width, space.size.height)
-            ArtworkView(url: track.thumbnail, size: edge, radius: Self.radius, pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowSoft, 16, 8))
+            ArtworkView(url: track.thumbnail, size: edge, radius: cornerRadius, pixelEdge: ImagePipeline.playerEdge, shadow: (theme.shadowSoft.opacity(shadowOpacity), 16, 8))
                 // Shown while dragged, so the swipe has something to follow over the tall clip.
                 .opacity(stillHidden && shift == 0 ? 0 : 1)
                 .animation(MotionArtworkView.fade, value: stillHidden)
                 .overlay {
                     if moves {
-                        MotionArtworkView(track: track)
-                            .clipShape(RoundedRectangle(cornerRadius: Self.radius))
+                        MotionArtworkView(track: track, presentationActive: motionActive)
+                            .clipShape(RoundedRectangle(cornerRadius: cornerRadius))
+                            .opacity(motionOpacity)
                     }
                 }
                 .frame(width: space.size.width, height: space.size.height)
@@ -36,7 +43,7 @@ struct LargeArtwork: View {
         .offset(x: shift)
         // Hit-tested as a whole, as the still takes no touches while hidden under the tall clip.
         .contentShape(Rectangle())
-        .gesture(SidewaysPan(moved: { shift = $0 }, ended: ended))
+        .modifier(SidewaysSkip(enabled: swipeEnabled, moved: { shift = $0 }, ended: ended))
         .sensoryFeedback(.skip, trigger: skips)
     }
 
@@ -52,6 +59,16 @@ struct LargeArtwork: View {
 }
 
 /// Begins only on a mostly sideways move, and never shared, so it can't scroll the pager or close the sheet.
+private struct SidewaysSkip: ViewModifier {
+    let enabled: Bool
+    let moved: (CGFloat) -> Void
+    let ended: (CGFloat, _ velocity: CGFloat) -> Void
+
+    func body(content: Content) -> some View {
+        if enabled { content.gesture(SidewaysPan(moved: moved, ended: ended)) } else { content }
+    }
+}
+
 private struct SidewaysPan: UIGestureRecognizerRepresentable {
     let moved: (CGFloat) -> Void
     /// The distance across and the speed, in points per second.

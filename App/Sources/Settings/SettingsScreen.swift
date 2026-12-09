@@ -1,34 +1,37 @@
 import SwiftUI
+import YTMCore
 
+/// Every setting, as Apple sets its own: the account at the top, then a card of the app's own pages.
 struct SettingsScreen: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.theme) private var theme
-    @State private var tab = 0
+    @State private var audioDiagnostics = false
 
     var body: some View {
         NavigationStack {
-            ScrollView {
-                VStack(alignment: .leading, spacing: 18) {
-                    SettingsTabs(selection: $tab)
-                    switch tab {
-                    case 0: PlaybackSettings()
-                    case 1: SoundSettings()
-                    case 2: DownloadSettings()
-                    case 3: AppearanceSettings()
-                    default: AccountSettings()
-                    }
+            SettingsPageView(title: "Settings", largeTitle: true) {
+                SettingsGroup {
+                    ProfileRow()
                 }
-                .padding(.horizontal, 20)
-                .padding(.vertical, 12)
-            }
-            .background(theme.menu)
-            .navigationTitle("Settings")
-            .navigationDestination(for: SettingsPage.self) { page in
-                switch page {
-                case .equaliser: EqualiserScreen()
-                case .blockedArtists: BlockedArtistsScreen()
+                SettingsGroup {
+                    SettingsLink(
+                        label: "Playback", symbol: "play.fill", tile: .indigo, page: SettingsPage.playback
+                    )
+                    SettingsLink(
+                        label: "Sound", symbol: "speaker.wave.2.fill", tile: .pink, page: SettingsPage.sound
+                    )
+                    .highPriorityGesture(LongPressGesture(minimumDuration: 2).onEnded { _ in audioDiagnostics = true })
+                    SettingsLink(
+                        label: "Downloads", symbol: "arrow.down.circle.fill", tile: .green,
+                        page: SettingsPage.downloads
+                    )
+                    SettingsLink(
+                        label: "Appearance", symbol: "paintpalette.fill", tile: .orange,
+                        page: SettingsPage.appearance
+                    )
                 }
             }
+            .navigationDestination(for: SettingsPage.self) { SettingsDetail(page: $0) }
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button(role: .close) { dismiss() }
@@ -36,61 +39,94 @@ struct SettingsScreen: View {
                 }
             }
         }
+        .tint(theme.accent)
+        .sheet(isPresented: $audioDiagnostics) { AudioDiagnosticsScreen() }
     }
 }
 
-/// One row where the titles fit, else rows of three; never a scroll.
-private struct SettingsTabs: View {
-    @Binding var selection: Int
+/// The account, at the top of Settings as Apple puts it: its photo, who it is, and the page behind it.
+private struct ProfileRow: View {
+    @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
-    @Namespace private var underline
-
-    private static let titles = ["Playback", "Sound", "Downloads", "Appearance", "Account"]
 
     var body: some View {
-        ViewThatFits(in: .horizontal) {
-            HStack(spacing: 0) {
-                ForEach(Self.titles.indices, id: \.self) { index in
-                    if index > 0 { Spacer(minLength: 12) }
-                    tab(index, group: "row")
+        NavigationLink(value: SettingsPage.account) {
+            HStack(spacing: 14) {
+                AccountPhoto(size: 52)
+                    .accessibilityHidden(true)
+                VStack(alignment: .leading, spacing: 3) {
+                    Text(title)
+                        .scaledFont(19, weight: .semibold)
+                        .foregroundStyle(theme.text)
+                        .lineLimit(1)
+                    Text(detail)
+                        .scaledFont(13)
+                        .foregroundStyle(theme.textSecondary)
+                        .lineLimit(2)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                Chevron()
             }
-            LazyVGrid(columns: Array(repeating: GridItem(.flexible(), alignment: .leading), count: 3)) {
-                ForEach(Self.titles.indices, id: \.self) { tab($0, group: "grid") }
-            }
+            .padding(.horizontal, 16)
+            .padding(.vertical, 14)
+            .background(theme.menu)
+            .contentShape(Rectangle())
         }
-        .background(alignment: .bottom) {
-            Rectangle().fill(theme.divider).frame(height: 1)
-        }
-        .animation(Theme.fast, value: selection)
+        .buttonStyle(SettingsPress())
+        .accessibilityLabel(app.isSignedIn ? "Account, \(app.account?.name ?? "")" : "Account, not signed in")
     }
 
-    /// `group` gives each layout its own underline, as ViewThatFits builds both.
-    private func tab(_ index: Int, group: String) -> some View {
-        let active = selection == index
-        return Button {
-            selection = index
-        } label: {
-            // One weight for both states, so the row never shifts.
-            Text(Self.titles[index])
-                .scaledFont(13, weight: .semibold)
-                .foregroundStyle(active ? theme.text : theme.textSecondary)
-                .fixedSize()
-                .frame(height: 44)
-                .overlay(alignment: .bottom) {
-                    if active {
-                        Capsule().fill(theme.accent).frame(height: 3)
-                            .matchedGeometryEffect(id: group, in: underline)
-                    }
+    private var title: String {
+        app.isSignedIn ? app.account?.name ?? "Signed in" : "Sign in"
+    }
+
+    private var detail: String {
+        app.isSignedIn
+            ? "Your library and history come from YouTube."
+            : "See your library and history from YouTube."
+    }
+}
+
+private struct SettingsDetail: View {
+    let page: SettingsPage
+
+    var body: some View {
+        switch page {
+        // Each keeps its own page, and the title over it.
+        case .equaliser:
+            EqualiserScreen()
+        case .blockedArtists:
+            BlockedArtistsScreen()
+        case .playback, .sound, .downloads, .appearance, .account:
+            SettingsPageView(title: page.title) {
+                switch page {
+                case .playback: PlaybackSettings()
+                case .sound: SoundSettings()
+                case .downloads: DownloadSettings()
+                case .appearance: AppearanceSettings()
+                case .account: AccountSettings()
+                default: EmptyView()
                 }
-                .contentShape(Rectangle())
+            }
         }
-        .buttonStyle(.plain)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 
 enum SettingsPage: Hashable {
+    case playback, sound, downloads, appearance, account
     case equaliser
     case blockedArtists
+
+    var title: String {
+        switch self {
+        case .playback: "Playback"
+        case .sound: "Sound"
+        case .downloads: "Downloads"
+        case .appearance: "Appearance"
+        case .account: "Account"
+        case .equaliser: "Equaliser"
+        case .blockedArtists: "Blocked artists"
+        }
+    }
 }

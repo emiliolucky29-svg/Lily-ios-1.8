@@ -8,10 +8,15 @@ struct MotionArtworkView: View {
     static let fade = Animation.easeInOut(duration: 0.5)
 
     let track: Track
+    /// Pauses a covered hero without destroying its AVQueuePlayer or resetting the clip on the way back.
+    var presentationActive = true
 
     @Environment(AppModel.self) private var app
     @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.displayScale) private var displayScale
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    /// The clip's own first frame, drawn under it: the still art may be another image of the album's.
+    @State private var still: CGImage?
     @State private var video: URL?
     /// The clip whose first frame is drawn, so a new one stays hidden until it has one.
     @State private var ready: URL?
@@ -27,6 +32,12 @@ struct MotionArtworkView: View {
         let retries: Int
     }
 
+    /// A moving cover is a video player of its own: stopped while a diagnostic route plays, so no second AVPlayer
+    /// decodes beside the one being measured.
+    private var playing: Bool {
+        presentationActive && app.player.isPlaying && scenePhase == .active && !app.diagnostics.probe.pausesArtwork
+    }
+
     var body: some View {
         let request = Request(
             album: track.album?.id,
@@ -36,15 +47,20 @@ struct MotionArtworkView: View {
         )
         let shown = video != nil && ready == video
         ZStack {
+            if let still {
+                Image(decorative: still, scale: displayScale)
+                    .resizable()
+                    .scaledToFill()
+            }
             if let video {
-                LoopingVideo(url: video, playing: app.player.isPlaying && scenePhase == .active) {
+                LoopingVideo(url: video, playing: playing) {
                     ready = video
                 }
                 .id(video)
+                .opacity(shown ? 1 : 0)
+                .animation(Self.fade, value: shown)
             }
         }
-        .opacity(shown ? 1 : 0)
-        .animation(Self.fade, value: shown)
         .allowsHitTesting(false)
         .accessibilityHidden(true)
         .task(id: request) { await load(request) }
@@ -55,10 +71,17 @@ struct MotionArtworkView: View {
     private func load(_ request: Request) async {
         video = nil
         ready = nil
+        still = nil
         missed = false
         guard request.album != nil, request.setting != .off, !request.hidden else { return }
         let cellular = request.setting == .on
         guard let source = await MotionArtwork.shared.source(.square, for: track, fetching: true, cellular: cellular) else { return }
+        // Ahead of the clip, which is played over it as it fades in, so the moving cover takes the still's place rather
+        // than the album's thumbnail, which may not be the clip's first frame.
+        if let frame = await MotionArtwork.shared.still(source, fetching: true, cellular: cellular) {
+            guard !Task.isCancelled else { return }
+            still = frame
+        }
         let next = await MotionArtwork.shared.video(source, cellular: cellular)
         guard !Task.isCancelled else { return }
         video = next
@@ -117,7 +140,9 @@ struct LoopingVideo: UIViewRepresentable {
 
         func stop() {
             observation?.invalidate()
+            observation = nil
             looper?.disableLooping()
+            looper = nil
             player.pause()
         }
     }

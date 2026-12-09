@@ -11,27 +11,22 @@ struct RootView: View {
             Tab(value: AppTab.home) {
                 TabRoot(tab: .home, transition: transition) { PageScreen(route: .home) }
             } label: {
-                TabLabel(title: "Home", icon: app.tab == .home ? .home : .homeOutline)
-            }
-            Tab(value: AppTab.explore) {
-                TabRoot(tab: .explore, transition: transition) { PageScreen(route: .explore) }
-            } label: {
-                TabLabel(title: "Explore", icon: .explore)
+                TabLabel(title: "Home", symbol: app.tab == .home ? "house.fill" : "house")
             }
             Tab(value: AppTab.library) {
                 TabRoot(tab: .library, transition: transition) { LibraryScreen() }
             } label: {
-                TabLabel(title: "Library", icon: .library)
+                TabLabel(title: "Library", symbol: "music.note.list")
             }
-            Tab(value: AppTab.history) {
-                TabRoot(tab: .history, transition: transition) { HistoryScreen() }
-            } label: {
-                TabLabel(title: "History", icon: .history)
-            }
+            // History lives inside Library, and behind Home's header, so its old tab's page keeps that route.
             Tab(value: AppTab.search, role: .search) {
                 TabRoot(tab: .search, transition: transition) { SearchScreen() }
             }
         }
+        // Asked for when it is wanted: a magnifier in the bar until then, as iOS 26 keeps search back.
+        .searchable(text: $app.searchQuery, isPresented: $app.isSearching, prompt: "Artists, songs, albums")
+        .searchToolbarBehavior(.minimize)
+        .tabViewSearchActivation(.searchTabSelection)
         .sheet(item: presented { $0 != .nowPlaying }) { sheet in
             SheetContent(sheet: sheet, transition: transition)
         }
@@ -86,16 +81,14 @@ private struct FollowAppearance: ViewModifier {
     }
 }
 
+/// The tab bar's own glyphs, drawn from SF Symbols rather than the app's Material paths, so they take the bar's
+/// tint and weight as the system's tabs do.
 private struct TabLabel: View {
     let title: String
-    let icon: Icon
+    let symbol: String
 
     var body: some View {
-        Label {
-            Text(title)
-        } icon: {
-            Image(icon: icon)
-        }
+        Label(title, systemImage: symbol)
     }
 }
 

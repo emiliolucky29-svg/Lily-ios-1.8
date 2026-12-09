@@ -100,6 +100,33 @@ public enum ArtworkPalette {
         }
     }
 
+    /// Nine broad, overlapping regions for the lyrics' atmosphere, row by row. Sampled once per artwork, not per
+    /// playback tick. Gaussian weights remove recognisable detail while retaining colours away from the corners.
+    public static func atmosphere(_ image: CGImage) -> [RGB] {
+        let pixels = sample(image)
+        return (0..<9).map { cell in
+            let cx = Double(cell % 3) / 2
+            let cy = Double(cell / 3) / 2
+            var (r, g, b, weight) = (0.0, 0.0, 0.0, 0.0)
+            for y in 0..<sampleEdge {
+                for x in 0..<sampleEdge {
+                    let dx = (Double(x) + 0.5) / Double(sampleEdge) - cx
+                    let dy = (Double(y) + 0.5) / Double(sampleEdge) - cy
+                    let w = exp(-(dx * dx + dy * dy) / (2 * 0.24 * 0.24))
+                    let pixel = pixels[y * sampleEdge + x]
+                    r += pixel.r * w
+                    g += pixel.g * w
+                    b += pixel.b * w
+                    weight += w
+                }
+            }
+            let (h, s, l) = hsl(RGB(r: r / weight, g: g / weight, b: b / weight))
+            // Lift dark covers and restrain very bright ones without adding a hue. Unlike the old mesh, differences
+            // in regional brightness survive. White foreground remains at least 4.5:1 against every control point.
+            return readable(rgb(h, min(s * 0.65, 0.32), 0.28 + l * 0.18), light: true)
+        }
+    }
+
     /// A saturated take on an `accent`, for controls drawn in it rather than backgrounds behind white text; nil when
     /// it is greyish.
     public static func vivid(_ accent: RGB) -> RGB? {

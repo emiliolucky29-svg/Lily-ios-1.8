@@ -20,6 +20,10 @@ final class StreamLoader {
     let reader: FileHandle
     /// Where the reader wants bytes from, which the download fetches first: 0, or a seek point past the bytes held.
     var readPosition: Int64 = 0
+    /// Bytes from the end a blend needs before it is near, fetched once the reader is comfortably ahead: 0 for none.
+    var tailBytes: Int64 = 0
+    /// How far ahead of the reader must be held before the end is fetched, so playback never waits on it.
+    static let tailGuard: Int64 = 2 * rangeLength
     private var held: HeldBlocks
     private(set) var isComplete: Bool
     private let item: AudioItem
@@ -98,7 +102,7 @@ final class StreamLoader {
         var ahead: (start: Int64, bytes: AsyncThrowingStream<Data, any Error>)?
         while total <= 0 || available < total {
             guard !Task.isCancelled else { return nil }
-            guard let start = held.nextRange(readingAt: readPosition) else { break }
+            guard let start = nextRange() else { break }
             let end = Self.rangeEnd(from: start, total: total)
             let bytes = if let ahead, ahead.start == start {
                 ahead.bytes
@@ -110,10 +114,9 @@ final class StreamLoader {
                 // Dropped next time round should the reader have moved by then.
                 var after = held
                 after.put(at: start, count: end - start)
-                ahead = after.nextRange(readingAt: readPosition).map { next in
+                ahead = nextRange(after).map { next in
                     (next, source.bytes(of: url, headers: headers, range: next..<Self.rangeEnd(from: next, total: total)))
-                }
-            }
+                }            }
             do {
                 var at = start
                 for try await data in bytes {
@@ -139,7 +142,7 @@ final class StreamLoader {
                         break
                     }
                     // A seek out of the range is fetched now, not once the range ends; the block keeps what it has.
-                    if total > 0, let next = held.nextRange(readingAt: readPosition), !(start..<end).contains(next) {
+                    if let next = nextRange(), !(start..<end).contains(next) {
                         break
                     }
                 }
@@ -205,6 +208,16 @@ final class StreamLoader {
     /// start must not run past it. A file of unknown length is asked for to its end.
     static func rangeEnd(from start: Int64, total: Int64) -> Int64 {
         total > 0 ? min((start / rangeLength + 1) * rangeLength, total) : .max
+    }
+
+    /// The range to fetch next: the end a blend will need, once the reader is far enough ahead that fetching it
+    /// spends bandwidth playback doesn't want yet, else the reader's own.
+    private func nextRange(_ blocks: HeldBlocks? = nil) -> Int64? {
+        let blocks = blocks ?? held
+        guard tailBytes > 0, blocks.total > 0, tailBytes < blocks.total,
+              blocks.runEnd(from: readPosition) - readPosition >= Self.tailGuard
+        else { return blocks.nextRange(readingAt: readPosition) }
+        return blocks.nextRange(readingAt: max(blocks.total - tailBytes, 0))
     }
 
     /// Only a head start for `run`, so it never retries.

@@ -46,7 +46,7 @@ Tap the lyrics button in Now Playing for lyrics that light up word by word as th
 <td width="33%" valign="top">
 
 ### Automix
-Blends each song into the next like a DJ, over a fade-out or a quiet intro, on the beat when the tempos match. Turn it on in **Settings ▸ Playback**; otherwise songs follow on gaplessly.
+Blends each song into the next like a DJ, holding the pulse: over a fade-out or a quiet intro, the next song's beat lands on the last one's and its tempo is eased back to its own, one bass at a time. The outgoing song's top closes off as it leaves, its last phrase rings into the blend, and where both sing, the one that isn't leading steps back. The end of a song is fetched ahead so a song still streaming is mixed as one on disk is. Turn it on in **Settings ▸ Playback**; otherwise songs follow on gaplessly.
 
 </td>
 </tr>
@@ -60,7 +60,7 @@ Blends each song into the next like a DJ, over a fade-out or a quiet intro, on t
 <td width="33%" valign="top">
 
 ### Takes it offline
-Download songs, albums and playlists to play anywhere. Smart downloads, in **Settings ▸ Downloads**, keeps the songs you play and more like them on the phone, picked afresh each day.
+Download songs, albums and playlists to play anywhere, their lyrics with them: a downloaded song lights up word by word with no connection at all. Smart downloads, in **Settings ▸ Downloads**, keeps the songs you play and more like them on the phone, picked afresh each day.
 
 </td>
 <td width="33%" valign="top">
@@ -157,7 +157,31 @@ scripts/lint.sh          # the lint CI runs
 
 Or open `Lily.xcodeproj` and run it on the iPhone simulator. Last.fm needs an [API account](https://www.last.fm/api/account/create): put its key and secret in `Config/Secrets.xcconfig` as `LASTFM_API_KEY = …` and `LASTFM_API_SECRET = …`.
 
+`scripts/build-ipa.sh` is the whole pipeline: compile for iPhone, package, validate, publish to `artifacts/` with its checksum and `build-info.json`, and, with `--upload`, hand the file back from a remote Mac. [docs/ipa-build.md](docs/ipa-build.md) documents each step and how to fetch the `.ipa` off a build machine that keeps nothing.
+
 Every release is built by [GitHub Actions](.github/workflows/release.yml) from main, never on anyone's computer. To check a download came from there, run `gh attestation verify Lily.ipa --repo Visxoz/Lily-ios --signer-workflow Visxoz/Lily-ios/.github/workflows/release.yml`.
+
+</details>
+
+<details>
+<summary><b>Building an unsigned IPA on GitHub, to sign yourself</b></summary>
+<br>
+
+[Build iOS Unsigned IPA](.github/workflows/build.yml) builds a Release `.ipa` for a physical iPhone and leaves it as a download, for AltStore, SideStore, Feather or another tool to sign with your own certificate. It needs no Apple ID, certificate, provisioning profile or secret, and it publishes nothing.
+
+1. Open the repository on GitHub and tap **Actions**.
+2. Choose **Build iOS Unsigned IPA** on the left.
+3. Tap **Run workflow**, pick the branch (usually `main`) and confirm.
+4. Wait for the run, which takes a few minutes; open it.
+5. Download the **Lily-iOS-Unsigned** artifact from the run's summary, and unzip it.
+6. Inside is `Lily-unsigned.ipa`, its `.sha256`, and `build-info.json` naming the commit, Xcode and SDK it was built with.
+7. Open the `.ipa` with your signing tool and install it on the iPhone.
+
+The workflow only appears for a branch that has it, and the **Run workflow** button only shows on the repository's default branch. To check the download, run `shasum -a 256 -c Lily-unsigned.ipa.sha256`.
+
+The IPA is unsigned, so an iPhone refuses it until a signing tool has signed it with a certificate and a profile that allow your device. Everything else is final: it is an arm64 build for iPhoneOS with all its resources, and no simulator slice. It also has no Last.fm key, which only the release build's secrets add, so **Settings ▸ Account ▸ Last.fm** will say it is unavailable there; YouTube, playback, lyrics, downloads and the rest are unaffected. Installing it under a different bundle identifier than `local.lily.ios` starts with an empty container: settings, history and downloads stay with the old one.
+
+The audit behind this workflow, its build and validation results, and what still needs a real iPhone, is in [docs/app-production-audit.md](docs/app-production-audit.md).
 
 </details>
 

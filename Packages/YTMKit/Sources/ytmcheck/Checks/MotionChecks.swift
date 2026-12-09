@@ -30,8 +30,29 @@ enum MotionChecks {
             findings.note("SOS: tall clip of \(size >> 10) KB, \(Int(seconds)) s")
         }
 
-        await report.check("motion made-up album") { findings in
-            let track = Track(id: "made-up", title: "Snooze", artists: [ArtistRef(id: nil, name: "SZA")], album: AlbumRef(id: "made-up", name: "Quiet Marmalade Afternoons"))
+        await report.check("motion SZA, SOS square") { findings in
+            let snooze = Track(id: "snooze", title: "Snooze", artists: [ArtistRef(id: nil, name: "SZA")], album: AlbumRef(id: "sos", name: "SOS"))
+            guard let source = await artwork.source(.square, for: snooze, fetching: true, cellular: true) else {
+                return findings.fail("SOS: no square source")
+            }
+            // Now Playing draws it over the square cover, so a still that isn't square would be cropped.
+            guard let still = await artwork.still(source, fetching: true, cellular: true) else {
+                return findings.fail("SOS: the square still didn't download")
+            }
+            findings.expect(abs(Double(still.width) / Double(still.height) - 1) < 0.01, "SOS: a square still of \(still.width)x\(still.height)")
+            findings.note("SOS: square still of \(still.width)x\(still.height)")
+            guard let clip = await artwork.video(source, cellular: true) else {
+                return findings.fail("SOS: the square clip didn't download")
+            }
+            let (videos, seconds, frame) = try await inspect(clip)
+            findings.expect(videos > 0, "SOS: no video track")
+            // The tall clip is cut to 3:4 for the lock screen; Now Playing's own is left as it is.
+            findings.expect(abs(frame.width / frame.height - 1) < 0.01, "SOS: a square clip of \(frame)")
+            let size = (try? clip.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
+            findings.note("SOS: square clip of \(size >> 10) KB, \(Int(seconds)) s, \(Int(frame.width))x\(Int(frame.height))")
+        }
+
+        await report.check("motion made-up album") { findings in            let track = Track(id: "made-up", title: "Snooze", artists: [ArtistRef(id: nil, name: "SZA")], album: AlbumRef(id: "made-up", name: "Quiet Marmalade Afternoons"))
             guard let source = await artwork.source(.tall, for: track, fetching: false, cellular: true) else {
                 return findings.fail("made-up album: no tall source")
             }

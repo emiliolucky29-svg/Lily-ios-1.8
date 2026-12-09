@@ -32,6 +32,8 @@ public struct MotionClip: Sendable {
     }
     /// Loading the song, or stalled waiting on the network while playing.
     public internal(set) var isBuffering = false
+    /// A blend between the song playing and the one queued after it is under way, which the player's bar says.
+    public internal(set) var isMixing = false
     /// The song's length in seconds; 0 until known.
     public internal(set) var duration = 0.0
     /// The playing song's lyrics. They load while `showsLyrics` is set.
@@ -76,6 +78,8 @@ public struct MotionClip: Sendable {
     @ObservationIgnored let history: LocalHistory
     @ObservationIgnored let audio: any AudioOutput
     @ObservationIgnored let store: FileStore
+    /// The lyrics kept beside downloaded songs, read before YouTube is asked, so a downloaded song reads offline.
+    @ObservationIgnored let lyricsFiles: DownloadedLyrics
     @ObservationIgnored let chooser: StreamChooser
     @ObservationIgnored let recorder: PlayRecorder
     public let downloads: Downloads
@@ -151,6 +155,7 @@ public struct MotionClip: Sendable {
         self.history = history
         self.audio = audio
         self.store = store
+        lyricsFiles = DownloadedLyrics(store: store)
         chooser = StreamChooser(music: music)
         recorder = PlayRecorder(history: history, music: music, scrobbling: scrobbling)
         (toasts, toastSink) = AsyncStream.makeStream(bufferingPolicy: .bufferingNewest(4))
@@ -265,8 +270,10 @@ public struct MotionClip: Sendable {
         toastSink.yield(message)
     }
 
-    func activateAudioSession() {
-        audioSession?.activate()
+    @discardableResult func activateAudioSession() -> Bool {
+        guard audioSession?.activate() == false else { return true }
+        say("Couldn't activate the audio session. Press play to try again.")
+        return false
     }
 
     /// A call's end then leaves playback paused.

@@ -13,14 +13,17 @@ extension Renderers {
             if watch["playlistId"].string?.hasPrefix("RDQM") == true { return nil }
             var artists = linkedArtists(subtitle)
             if artists.isEmpty { artists = unlinkedArtists(segments(subtitle)) }
+            let video = isVideo(watch, context: context) ?? false
             let track = Track(
                 id: videoId, title: title, artists: artists,
                 thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.row),
-                isVideo: isVideo(watch, context: context) ?? false
+                isVideo: video
             )
             return Card(
                 kind: .song, id: videoId, title: title, subtitle: text(subtitle),
-                thumbnail: Thumbnail.pick(thumbnails, edge: Thumbnail.card), track: track
+                // A music video's frame is wide, and a square crop of it hides what the references show.
+                thumbnail: video ? Thumbnail.wide(thumbnails) : Thumbnail.pick(thumbnails, edge: Thumbnail.card),
+                track: track
             )
         }
         if let playlistId = endpoint["watchPlaylistEndpoint", "playlistId"].string, !playlistId.isEmpty {

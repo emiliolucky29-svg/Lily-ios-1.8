@@ -6,31 +6,78 @@ struct AppearanceSettings: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        let accent = settings.value.accent
-        SettingRow(label: "Theme", stacked: true) {
-            ChoicePills(choices: [(Look.dark, "Dark"), (.light, "Light"), (.black, "Black"), (.system, "System")], selection: $settings.value.look)
+        SettingsGroup(title: "Appearance", footer: "System follows the iPhone's own appearance.") {
+            SettingsPicker(label: "Theme", choices: Self.looks, selection: $settings.value.look)
         }
-        SettingRow(
-            label: "Accent colour",
-            detail: accent == .artwork ? "Follows the artwork of the song playing." : accent.name,
-            stacked: true
-        ) {
-            HStack(spacing: 6) {
-                ForEach(Accent.allCases, id: \.self) { choice in
-                    Swatch(accent: choice, active: choice == accent) { settings.value.accent = choice }
-                }
+        SettingsGroup(title: "Accent") {
+            SettingRow(label: "Colour", stacked: true) {
+                Swatches()
             }
         }
-        SettingRow(label: "Animated art", detail: "Art that moves: a song's Spotify Canvas once signed in below, else its album's Apple Music cover.", stacked: true) {
-            ChoicePills(choices: [(AnimatedArt.on, "On"), (.wifi, "Wi-Fi only"), (.off, "Off")], selection: $settings.value.animatedArt)
+        SettingsGroup(title: "Artwork", footer: "A Canvas is shown ahead of an album's cover where a song has one.") {
+            SettingsPicker(label: "Moving art", choices: Self.animatedArt, selection: $settings.value.animatedArt)
+            SpotifyRow()
         }
-        SpotifyRow()
-        ToggleRow(
-            label: "Albums by artist",
-            detail: "Orders your saved albums by artist, then title, rather than as YouTube Music lists them; Library's row too once it holds them all.",
-            isOn: $settings.value.albumsByArtist
-        )
+        SettingsGroup(title: "Library") {
+            ToggleRow(label: "Albums by artist", isOn: $settings.value.albumsByArtist)
+        }
     }
+
+    private static let looks: [(value: Look, title: String)] = [
+        (value: .system, title: "System"),
+        (value: .light, title: "Light"),
+        (value: .dark, title: "Dark"),
+        (value: .black, title: "Black"),
+    ]
+    private static let animatedArt: [(value: AnimatedArt, title: String)] = [
+        (value: .on, title: "On"),
+        (value: .wifi, title: "Wi-Fi only"),
+        (value: .off, title: "Off"),
+    ]
+}
+
+/// The accents, one under the finger at a time, as Settings offers them.
+private struct Swatches: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    private static let size: CGFloat = 34
+    private static let fill: CGFloat = 26
+
+    var body: some View {
+        @Bindable var settings = app.settings
+        HStack(spacing: 0) {
+            ForEach(Accent.allCases, id: \.self) { accent in
+                let active = settings.value.accent == accent
+                Button { settings.value.accent = accent } label: {
+                    ZStack {
+                        Circle()
+                            .strokeBorder(active ? theme.text : .clear, lineWidth: 2)
+                        Group {
+                            if let rgb = accent.rgb {
+                                Circle().fill(Color(rgb: RGB(hex: rgb)))
+                            } else {
+                                Circle().fill(Self.artwork)
+                            }
+                        }
+                        .frame(width: Self.fill, height: Self.fill)
+                    }
+                    .frame(width: Self.size, height: Self.size)
+                    .contentShape(Circle())
+                }
+                .buttonStyle(.plain)
+                .accessibilityLabel(accent.name)
+                .accessibilityAddTraits(active ? .isSelected : [])
+                .frame(maxWidth: .infinity)
+            }
+        }
+    }
+
+    private static let artwork = LinearGradient(
+        colors: [Accent.red, .purple, .teal].compactMap(\.rgb).map { Color(rgb: RGB(hex: $0)) },
+        startPoint: .topLeading,
+        endPoint: .bottomTrailing
+    )
 }
 
 private struct SpotifyRow: View {
@@ -39,15 +86,10 @@ private struct SpotifyRow: View {
     @State private var signedIn: Bool?
 
     var body: some View {
-        SettingRow(
-            label: "Spotify Canvas",
-            detail: signedIn == true
-                ? "Signed in: songs with a Canvas show it."
-                : "Each song's moving art from Spotify, where it has one, ahead of Apple Music's album covers. Uses your Spotify account."
-        ) {
+        SettingRow(label: "Spotify Canvas", detail: signedIn == true ? "Signed in: songs show their Canvas." : "") {
             switch signedIn {
             case true?:
-                PillButton(title: "Sign out", small: true) {
+                RowAction(title: "Sign out") {
                     Task {
                         await MotionArtwork.shared.signOutOfSpotify()
                         app.player.refreshMotion()
@@ -56,56 +98,16 @@ private struct SpotifyRow: View {
                 }
                 .accessibilityLabel("Sign out of Spotify")
             case false?:
-                PillButton(title: "Sign in", small: true) { app.sheet = .spotifySignIn }
+                RowAction(title: "Sign in") { app.sheet = .spotifySignIn }
                     .accessibilityLabel("Sign in to Spotify")
             case nil:
                 EmptyView()
             }
         }
-        // Settings closes for the sign-in sheet, so this reads again once it is back.
         .task { await refresh() }
     }
 
     private func refresh() async {
         signedIn = await MotionArtwork.shared.isSignedInToSpotify
-    }
-}
-
-private struct Swatch: View {
-    let accent: Accent
-    let active: Bool
-    let action: () -> Void
-
-    @Environment(\.theme) private var theme
-
-    private static let size: CGFloat = 34
-    private static let fill: CGFloat = 24
-    private static let artwork = LinearGradient(
-        colors: [Accent.red, .purple, .teal].compactMap(\.rgb).map { Color(rgb: RGB(hex: $0)) },
-        startPoint: .topLeading,
-        endPoint: .bottomTrailing
-    )
-
-    var body: some View {
-        Button(action: action) {
-            ZStack {
-                Circle()
-                    .strokeBorder(active ? theme.text : .clear, lineWidth: 2)
-                Group {
-                    if let rgb = accent.rgb {
-                        Circle().fill(Color(rgb: RGB(hex: rgb)))
-                    } else {
-                        Circle().fill(Self.artwork)
-                    }
-                }
-                .frame(width: Self.fill, height: Self.fill)
-            }
-            .frame(width: Self.size, height: Self.size)
-            .contentShape(Circle())
-        }
-        .buttonStyle(PressScale(scale: 0.9))
-        .animation(Theme.fast, value: active)
-        .accessibilityLabel(accent.name)
-        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }

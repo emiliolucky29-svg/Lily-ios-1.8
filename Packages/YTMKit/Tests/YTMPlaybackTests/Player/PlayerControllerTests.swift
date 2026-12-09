@@ -224,7 +224,10 @@ struct PlayerControllerTests {
         await rig.settle()
         await rig.soundStarts()
         rig.player.addToQueue(songs("z"))
-        #expect(rig.player.queue.items.map(\.id) == ["a", "x", "y", "z"])
+        #expect(
+            rig.player.queue.items.map(\.id) == ["a", "z", "x", "y"],
+            "a song queued plays before the radio's recommendations, as appendExplicit puts it"
+        )
         rig.player.rate(.dislike)
         await rig.settle()
         #expect(rig.player.current?.id == "z", "a song the user queued still plays")

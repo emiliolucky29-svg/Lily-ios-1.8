@@ -41,6 +41,13 @@ extension YTMusic: MusicService {
     var normalise: Float? { get set }
     var crossfeed: Bool { get set }
     var widen: Bool { get set }
+    var spatializeStereo: Bool { get set }
+    var spatialCandidate: String { get set }
+    var spatialProfile: String { get set }
+    var spatialAcoustic: String { get set }
+    /// Sound Lab only: which Enhanced pipeline runs, `v3` or `reference`, and its laboratory ablations.
+    var spatialEnhanced: String { get set }
+    var spatialAblations: String { get set }
     var mono: Bool { get set }
     var balance: Float { get set }
     var pauseOnUnplug: Bool { get set }

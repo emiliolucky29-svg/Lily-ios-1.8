@@ -3,13 +3,13 @@ import YTMCore
 
 /// Views take their colours from here, never literals.
 nonisolated struct Theme: Equatable, Sendable {
-    /// Lily's orchid, the accent when nothing else gives one.
-    static let lily = RGB(hex: 0xd65db1)
-    /// The icon's orchid-to-violet gradient, as its artwork runs it.
+    /// Lily's blue, the accent when nothing else gives one.
+    static let lily = RGB(hex: 0x2f5cff)
+    /// The accent's own gradient, from a lighter blue to a deeper one.
     static let lilyGradient = LinearGradient(
         stops: [
-            .init(color: Color(rgb: RGB(hex: 0xf472d0)), location: 0.2),
-            .init(color: Color(rgb: RGB(hex: 0x9b5cff)), location: 0.8),
+            .init(color: Color(rgb: RGB(hex: 0x6a9bff)), location: 0.2),
+            .init(color: Color(rgb: RGB(hex: 0x2f5cff)), location: 0.8),
         ],
         startPoint: .topLeading,
         endPoint: .bottomTrailing
@@ -28,6 +28,8 @@ nonisolated struct Theme: Equatable, Sendable {
     let accent: Color
 
     let panel: Color
+    /// Home's own background, flat so its artwork leads: white in the light look, a dark grey in the other two.
+    let home: Color
     let elevated: Color
     let highlight: Color
     let menu: Color
@@ -48,7 +50,7 @@ nonisolated struct Theme: Equatable, Sendable {
     let shadow = Color(rgb: .black).opacity(0.5)
     let shadowDeep = Color(rgb: .black).opacity(0.565)
 
-    /// Behind Home, a dark take on the accent; Lily's orchid gives #4d2140.
+    /// Behind a page with no tint of its own, a dark take on the accent; Lily's blue gives #11215c.
     private let homeTint: RGB
 
     init(look: Look, accent: RGB, followsSystem: Bool = false) {
@@ -61,6 +63,7 @@ nonisolated struct Theme: Equatable, Sendable {
         self.followsSystem = followsSystem
         self.accent = Color(rgb: accent)
         panel = pick(0xffffff, 0x000000, 0x121212)
+        home = pick(0xffffff, 0x1c1c1e, 0x1c1c1e)
         elevated = pick(0xf0f0f0, 0x141414, 0x1f1f1f)
         highlight = pick(0xe0e0e0, 0x222222, 0x2a2a2a)
         menu = pick(0xffffff, 0x1a1a1a, 0x282828)
@@ -72,6 +75,26 @@ nonisolated struct Theme: Equatable, Sendable {
         textDim = Color(rgb: RGB(hex: light ? 0x8a8a8a : 0x7a7a7a))
         textInverse = Color(rgb: light ? .white : .black)
         homeTint = accent.mixed(with: .black, weight: 0.36)
+    }
+
+    /// Scoped to album descendants and their floating mini player; all other screens keep the original theme.
+    init(album: AlbumPalette) {
+        look = album.isLight ? .light : .dark
+        followsSystem = false
+        accent = album.primary.color
+        panel = album.background.color
+        home = panel
+        elevated = album.secondaryButton.color
+        highlight = elevated
+        menu = panel
+        ink = album.primary.color
+        hover = ink.opacity(0.08)
+        divider = album.separator.color
+        text = album.primary.color
+        textSecondary = album.secondary.color
+        textDim = album.tertiary.color
+        textInverse = panel
+        homeTint = RGB(r: album.background.r, g: album.background.g, b: album.background.b)
     }
 
     /// `artworkAccent` is the playing artwork's vivid colour, for the accent that follows it; `system` is the phone's

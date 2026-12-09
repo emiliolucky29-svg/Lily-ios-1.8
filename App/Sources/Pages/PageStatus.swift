@@ -38,10 +38,13 @@ struct PageStatus: View {
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .background(alignment: .top) {
-            PageTint(colour: tint, top: 0)
-                .ignoresSafeArea(edges: .top)
+            // Home has no tint, only its flat background.
+            if let tint {
+                PageTint(colour: tint, top: 0)
+                    .ignoresSafeArea(edges: .top)
+            }
         }
-        .background(theme.panel)
+        .background(tint == nil ? theme.home : theme.panel)
     }
 
     private struct Message: View {

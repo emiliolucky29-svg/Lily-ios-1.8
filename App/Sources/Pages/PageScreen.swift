@@ -5,16 +5,28 @@ import YTMCore
 /// the history for Home) never re-runs the tab tree or Search.
 struct PageScreen: View {
     let route: Route
+    /// Drawn at the top of the page's own scroll, as Library's title, filters and shortcuts.
+    var lead: AnyView?
 
     @Environment(AppModel.self) private var app
 
     var body: some View {
-        PageBody(route: route, app: app)
+        // Home's title and account button are its own, at the top of its page, so no bar sits above them; Search's
+        // field is in the tab bar, and its results follow the scopes with no bar over them.
+        PageBody(route: route, lead: lead, app: app)
+            .toolbar(hidesBar ? .hidden : .automatic, for: .navigationBar)
+    }
+
+    private var hidesBar: Bool {
+        if route == .home { return true }
+        if case .search = route { return true }
+        return false
     }
 }
 
 private struct PageBody: View {
     let route: Route
+    let lead: AnyView?
 
     @State private var model: PageModel
     @Environment(AppModel.self) private var app
@@ -31,35 +43,76 @@ private struct PageBody: View {
         let foreground: Bool
     }
 
-    init(route: Route, app: AppModel) {
+    init(route: Route, lead: AnyView? = nil, app: AppModel) {
         self.route = route
+        self.lead = lead
         _model = State(initialValue: PageModel(route: route, app: app))
+    }
+
+    /// Album, playlist and artist pages lead with their own artwork, so they neither rise nor drop as a list does.
+    private var isArtworkPage: Bool {
+        switch route {
+        case .album, .artist, .playlist: true
+        default: false
+        }
+    }
+
+    /// Said while an artwork page prepares its cover, so the wait explains itself.
+    private var loadingLabel: String {
+        switch route {
+        case .album: "Loading album"
+        case .playlist: "Loading playlist"
+        default: "Loading artist"
+        }
     }
 
     var body: some View {
         ZStack {
             switch model.phase {
             case .loading:
-                PageStatus(phase: .loading(route), tint: Theme.routeTint(route))
-                    // Gone before the page is clear enough for the two to show through each other.
-                    .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.18))))
+                if isArtworkPage {
+                    ProgressView().tint(.white)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .accessibilityLabel(loadingLabel)
+                } else {
+                    PageStatus(phase: .loading(route), tint: Theme.routeTint(route))
+                        // Gone before the page is clear enough for the two to show through each other.
+                        .transition(.asymmetric(insertion: .opacity, removal: .opacity.animation(.linear(duration: 0.18))))
+                }
             case .failed(let message):
                 PageStatus(phase: .failed(message: message) {
                     Task { await model.retry(in: app) }
                 }, tint: Theme.routeTint(route))
+                .environment(\.theme, isArtworkPage ? Theme(album: .placeholder) : theme)
             case .loaded(let page):
-                PageContent(page: page, route: route, model: model)
-                    // Rising, it reads as arriving rather than switched on.
-                    .transition(.asymmetric(
-                        insertion: (reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: 16)))
-                            .animation(.easeOut(duration: PageContent.arrival)),
-                        removal: .opacity.animation(.easeOut(duration: 0.16))
-                    ))
+                Group {
+                    if case .search = route {
+                        // Search's results are one list of rows, as Apple Music sets them.
+                        SearchResults(page: page, model: model)
+                    } else if case .artist = route, let header = page.header {
+                        ArtistDetailView(page: page, header: header, route: route, model: model)
+                    } else if case .album = route, let header = page.header {
+                        AlbumDetailView(page: page, header: header, route: route, model: model)
+                    } else if case .playlist = route, let header = page.header {
+                        PlaylistDetailView(page: page, header: header, route: route, model: model)
+                    } else if route == .history, let header = page.header {
+                        // The account's own history opens as a playlist does, from its first songs.
+                        TrackCollectionScreen(page: page, header: header, route: route, model: model)
+                    } else {
+                        PageContent(page: page, route: route, model: model, lead: lead)
+                    }
+                }
+                // Rising, it reads as arriving rather than switched on.
+                .transition(isArtworkPage ? .identity : .asymmetric(
+                    insertion: (reduceMotion ? AnyTransition.opacity : .opacity.combined(with: .offset(y: 16)))
+                        .animation(.easeOut(duration: PageContent.arrival)),
+                    removal: .opacity.animation(.easeOut(duration: 0.16))
+                ))
             }
         }
         // Still behind the rising page, so nothing shows through the gap it leaves.
-        .background { theme.panel.ignoresSafeArea() }
-        .animation(.easeOut(duration: 0.3), value: model.page != nil)
+        .background { ((isArtworkPage ? AlbumPalette.placeholder.background.color : route == .home ? theme.home : theme.panel)).ignoresSafeArea() }
+        .animation(isArtworkPage ? nil : .easeOut(duration: 0.3), value: model.page != nil)
         .task(id: Visit(account: app.accountGeneration, foreground: scenePhase != .background)) {
             guard scenePhase != .background else {
                 backgrounded = true

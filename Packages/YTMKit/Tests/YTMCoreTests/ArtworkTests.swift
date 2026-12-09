@@ -88,6 +88,44 @@ private actor DownloadLog {
         #expect(mesh.allSatisfy { ArtworkPalette.luminance($0) <= 0.18 }, "white text reads across it")
     }
 
+    @Test func atmosphereKeepsRegionalColourAndBrightness() throws {
+        let fields = ArtworkPalette.atmosphere(try image(32, 32) { x, y in
+            if x < 16 { return y < 16 ? (55, 100, 75) : (170, 155, 150) }
+            return y < 16 ? (130, 135, 140) : (70, 100, 90)
+        })
+        #expect(fields.count == 9)
+        #expect(fields[0].g > fields[0].r, "green survives at the top left")
+        #expect(fields[8].g > fields[8].r, "green survives at the bottom right")
+        #expect(ArtworkPalette.luminance(fields[6]) > ArtworkPalette.luminance(fields[0]), "regional lightness isn't flattened")
+        #expect(fields.allSatisfy { (0.04...0.18).contains(ArtworkPalette.luminance($0)) })
+    }
+
+    @Test func atmosphereKeepsInteriorColoursNotJustTheCorners() throws {
+        let fields = ArtworkPalette.atmosphere(try image(32, 32) { x, y in
+            (8..<24).contains(x) && (8..<24).contains(y) ? (20, 90, 210) : (125, 125, 125)
+        })
+        #expect(fields[4].b - fields[4].r > fields[0].b - fields[0].r)
+        #expect(fields[4].b > fields[4].r + 0.04)
+    }
+
+    @Test func atmosphereHandlesBlackWhiteAndTransparentArtwork() throws {
+        for value: UInt8 in [0, 128, 255] {
+            let fields = ArtworkPalette.atmosphere(try image { _, _ in (value, value, value) })
+            #expect(fields.count == 9)
+            for colour in fields {
+                #expect(abs(colour.r - colour.g) < 1e-6 && abs(colour.g - colour.b) < 1e-6, "no invented hue")
+                #expect((0.04...0.18).contains(ArtworkPalette.luminance(colour)), "never black or unreadably bright")
+            }
+        }
+        let space = try #require(CGColorSpace(name: CGColorSpace.sRGB))
+        let context = try #require(CGContext(
+            data: nil, width: 8, height: 8, bitsPerComponent: 8, bytesPerRow: 32,
+            space: space, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue
+        ))
+        let transparent = try #require(context.makeImage())
+        #expect(ArtworkPalette.atmosphere(transparent).allSatisfy { $0.r.isFinite && $0.g.isFinite && $0.b.isFinite })
+    }
+
     @Test func readsAWideThumbnailAsShownCroppedToASquare() throws {
         // Blue in the middle, between black bars that a square crop leaves out.
         let (accent, mesh) = ArtworkPalette.colours(try image(16, 8) { x, _ in (4..<12).contains(x) ? (40, 80, 220) : (0, 0, 0) })

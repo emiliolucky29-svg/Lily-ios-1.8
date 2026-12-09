@@ -35,7 +35,7 @@ struct TrackRow: View {
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(track.title)
-                        .scaledFont(15, weight: .medium)
+                        .scaledFont(16, weight: .medium)
                         .foregroundStyle(playing ? theme.accent : theme.text)
                     HStack(spacing: 4) {
                         DownloadBadge(videoId: track.id)

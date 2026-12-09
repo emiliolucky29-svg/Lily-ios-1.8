@@ -305,6 +305,71 @@ struct PlaybackEngineTests {
         expectSame(output[480..<24_000], decoded[480...], "the item from its first byte")
     }
 
+    @Test func holdsTheBeatThroughABlendAndThenItsOwnTempo() async throws {
+        // 120 and 124, each click 240 frames: a hard end, so the shortest blend the music allows, 3 s.
+        let one = Fixtures.signal(frames: 960_000, silence: 0).enumerated().map { frame, _ -> Float in
+            let at = frame % 24_000
+            return at < 240 ? 0.8 : 0
+        }
+        let two = (0..<672_000).map { frame -> Float in
+            let at = frame % 23_225
+            return at < 240 ? 0.8 : 0
+        }
+        let files = ["one": try Fixtures.opusWebM(one), "two": try Fixtures.opusWebM(two)]
+        let playback = OfflinePlayback(files: files)
+        let first = try AudioItem.fixture("one", length: files["one", default: Data()].count)
+        let second = try AudioItem.fixture("two", length: files["two", default: Data()].count)
+        playback.engine.send { $0.play(first, from: 0, paused: false, session: 1) }
+        playback.engine.send { $0.setNext(second, .automix, session: 1) }
+        _ = await playback.render(seconds: 16)
+        // The blend runs from 17 s to the first item's end, the second from 3 s of its own.
+        let output = await playback.render(seconds: 6)
+        let heard = (1..<(output.count - 1)).filter { abs(output[$0]) >= 0.3 && abs(output[$0 - 1]) < 0.3 }
+        // Where the second item is heard alone, after the blend, its own beat: 124, not the first's 120.
+        let alone = heard.map { 20.0 + Double($0) / Fixtures.rate }.filter { $0 > 20.5 }
+        let gaps = zip(alone.dropFirst(), alone).map { $0 - $1 }
+        let typical = gaps.reduce(0, +) / Double(max(gaps.count, 1))
+        #expect(abs(typical - 60.0 / 124) < 0.002, "\(typical) s a beat after the blend")
+        // And the position reported steps on by a second of the song, at whatever tempo it is heard.
+        let before = await playback.state { $0.clock.position() }
+        _ = await playback.render(seconds: 1)
+        let after = await playback.state { $0.clock.position() }
+        #expect(abs(after - before - 1) < 0.12, "\(after - before) s of the song in a second")
+        #expect(playback.events.contains(.advanced(id: "two")), "\(playback.events)")
+    }
+
+    @Test func knowsTheEndOfASongStillStreaming() async throws {
+        // A 4 s song, its last range never given, so its file is never complete: as a stream held back for good.
+        let samples = Fixtures.signal(frames: 192_000)
+        let file = try Fixtures.opusWebM(samples)
+        let source = StallingByteSource(files: ["one": file], stalling: "one", after: file.count / 2)
+        let (stream, sink) = AsyncStream.makeStream(of: PlaybackEngine.Stamped.self)
+        let cache = AudioCache.Location(directory: FileManager.default.temporaryDirectory.appending(path: UUID().uuidString), limit: 64 << 20)
+        let engine = PlaybackEngine(output: .offline(sampleRate: 48_000), source: source, cache: cache, events: sink)
+        let item = try AudioItem.fixture("one", length: file.count)
+        engine.send { $0.play(item, from: 0, paused: false, session: 1) }
+        for _ in 0..<200 where !(await engineState(engine, { $0.producing?.sampleRate != nil })) {
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        let declared = await engineState(engine) { engine -> (length: Int64?, end: Int64?) in
+            (engine.producing?.length, engine.producing?.declaredEnd)
+        }
+        engine.send { $0.shutDown() }
+        sink.finish()
+        _ = stream
+        #expect(declared.length == nil, "half a file is no complete one")
+        let end = try #require(declared.end, "the container states the song's length")
+        #expect(abs(Double(end) / 48_000 - 4) < 0.05, "\(Double(end) / 48_000) s")
+    }
+
+    private func engineState<T: Sendable>(
+        _ engine: PlaybackEngine, _ body: @escaping @Sendable (isolated PlaybackEngine) -> T
+    ) async -> T {
+        await withCheckedContinuation { continuation in
+            engine.send { continuation.resume(returning: body($0)) }
+        }
+    }
+
     @Test func reportsAStreamThatWillNotDownload() async throws {
         let stale = try #require(URL(string: "https://rr1.googlevideo.com/videoplayback?itag=251&clen=100&lmt=1&file=gone"))
         let item = AudioItem(id: "gone", url: stale, headers: [:], contentLength: 100, cacheKey: "gone-\(UUID())", loudnessDB: 0) { _ in

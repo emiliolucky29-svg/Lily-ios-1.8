@@ -1,5 +1,9 @@
 import AVFoundation
 import os
+import YTMAudio
+#if os(iOS)
+import UIKit
+#endif
 
 /// Unplugging the device playing pauses, unless Settings says to carry on; a device plugged in plays on, and the
 /// engine follows the new output itself.
@@ -14,10 +18,21 @@ import os
     private var routeObserver: (any NSObjectProtocol)?
     /// iOS 26 has no typed session messages either, so interruptions come by name there.
     private var interruptionObserver: (any NSObjectProtocol)?
+    private var diagnosticObservers: [any NSObjectProtocol] = []
 
     init(player: PlayerController) {
         let session = AVAudioSession.sharedInstance()
         let center = NotificationCenter.default
+        // Read-only: a spatial preference change must not stop, seek or rebuild the engine.
+        for name in [AVAudioSession.spatialPlaybackCapabilitiesChangedNotification,
+                     AVAudioSession.routeChangeNotification, AVAudioSession.renderingCapabilitiesChangeNotification,
+                     AVAudioSession.renderingModeChangeNotification, UIApplication.didBecomeActiveNotification] {
+            diagnosticObservers.append(center.addObserver(forName: name, object: nil, queue: .main) { notification in
+                let enabled = notification.userInfo?[AVAudioSessionSpatialAudioEnabledKey] as? Bool
+                let reason = "\(notification.name.rawValue) spatialKey=\(enabled.map(String.init) ?? "absent")"
+                MainActor.assumeIsolated { AudioSessionDiagnostics.record(reason) }
+            })
+        }
         if #available(iOS 27, *) {
             observers = [
                 center.addObserver(of: session, for: .didBecomeInactive) { [weak self, weak player] message in
@@ -78,37 +93,46 @@ import os
 
     isolated deinit {
         for observer in observers { NotificationCenter.default.removeObserver(observer) }
-        for observer in [resetObserver, routeObserver, interruptionObserver].compactMap(\.self) {
+        for observer in [resetObserver, routeObserver, interruptionObserver].compactMap(\.self) + diagnosticObservers {
             NotificationCenter.default.removeObserver(observer)
         }
     }
 
     /// Must run before the engine plays; a no-op once active, until the system takes the session away.
-    func activate() {
-        guard !isActive else { return }
+    @discardableResult func activate() -> Bool {
+        guard !isActive else { return true }
         do {
             // Long-form audio routes as Music does, so AirPods can take the sound over from the car.
             try AVAudioSession.sharedInstance().setCategory(.playback, mode: .default, policy: .longFormAudio)
             try AVAudioSession.sharedInstance().setActive(true)
             isActive = true
+            AudioSessionDiagnostics.record("Session activated")
+            return true
         } catch {
+            isActive = false
+            let failure = error as NSError
+            AudioDiagnostics.record("Session activation failed domain=\(failure.domain) code=\(failure.code)")
             Logger.playback.error("The audio session couldn't start: \(error.localizedDescription, privacy: .public)")
+            return false
         }
     }
 
     private func interrupted(_ player: PlayerController) {
+        AudioSessionDiagnostics.record("Interruption began")
         resumeAfterInterruption = player.isPlaying
         if player.isPlaying { player.setPaused(true) }
     }
 
     /// The reset took the session with it, so the next `activate` sets it up again, as Apple asks.
     private func servicesReset(_ player: PlayerController) {
+        AudioSessionDiagnostics.record("Media services reset")
         isActive = false
         resumeAfterInterruption = false
         player.mediaServicesReset()
     }
 
     private func resume(_ player: PlayerController, recommended: Bool) {
+        AudioSessionDiagnostics.record("Interruption ended recommended=\(recommended) wasPlaying=\(resumeAfterInterruption)")
         defer { resumeAfterInterruption = false }
         guard recommended, resumeAfterInterruption else { return }
         player.setPaused(false)
@@ -120,7 +144,7 @@ import os
     #else
     init(player _: PlayerController) {}
 
-    func activate() {}
+    @discardableResult func activate() -> Bool { true }
 
     func forgetResume() {}
     #endif

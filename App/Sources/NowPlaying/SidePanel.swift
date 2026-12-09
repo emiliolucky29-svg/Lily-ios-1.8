@@ -59,7 +59,7 @@ struct SidePanel: View {
             case .lyrics:
                 // Only while on screen, as the player loads lyrics then and they follow the song many times a second.
                 if isShown {
-                    LyricsPanel { close?() }
+                    LyricsPanel(close: { close?() })
                 } else {
                     Color.clear
                 }
@@ -67,7 +67,7 @@ struct SidePanel: View {
         }
         // Beside the player the queue fades its list alone, clear of its actions.
         .mask {
-            if isBeside, tab == .upNext { Color.black } else { Self.fade }
+            if tab == .lyrics || isBeside { Color.black } else { Self.fade }
         }
     }
 }

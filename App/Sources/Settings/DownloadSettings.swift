@@ -8,37 +8,34 @@ struct DownloadSettings: View {
     var body: some View {
         @Bindable var settings = app.settings
         let downloads = app.player.downloads
-        SettingRow(
-            label: "Download quality",
-            detail: "High downloads 256 kbps Opus with YouTube Premium. Songs downloaded already keep theirs.",
-            stacked: true
-        ) {
-            ChoicePills(
-                choices: [(AudioQuality.low, "Low"), (.normal, "Normal"), (.high, "High")],
-                selection: $settings.value.downloadQuality
-            )
-        }
-        ToggleRow(
-            label: "Download over Wi-Fi only",
-            detail: "Downloads wait for Wi-Fi rather than use mobile data or a hotspot.",
-            isOn: $settings.value.downloadOnWiFiOnly
-        )
-        ToggleRow(
-            label: "Smart downloads",
-            detail: "Keeps songs you play, and more like them, downloaded, picked afresh each day.",
-            isOn: $settings.value.smartDownloads
-        )
-        if settings.value.smartDownloads {
-            SettingRow(label: "Smart downloads keep", stacked: true) {
-                ChoicePills(choices: [25, 50, 100, 200].map { ($0, "\($0) songs") }, selection: $settings.value.smartDownloadCount)
+        SettingsGroup(title: "Downloads", footer: "High is 256 kbps Opus with YouTube Premium; songs already downloaded keep their quality.") {
+            SettingsPicker(label: "Quality", choices: Self.qualities, selection: $settings.value.downloadQuality)
+            ToggleRow(label: "Wi-Fi only", isOn: $settings.value.downloadOnWiFiOnly)
+            ToggleRow(label: "Smart downloads", isOn: $settings.value.smartDownloads)
+            if settings.value.smartDownloads {
+                SettingsPicker(label: "Keep", choices: Self.counts, selection: $settings.value.smartDownloadCount)
             }
         }
-        SettingRow(label: "Downloads", detail: "\(Formatting.songs(downloads.songCount)), \(downloads.bytes.formatted(.byteCount(style: .file)))") {
-            PillButton(title: "Remove all", small: true) { confirming = true }
-                .disabled(downloads.isEmpty)
+        SettingsGroup(title: "On this phone") {
+            SettingsValue(
+                label: "Downloaded",
+                value: downloads.isEmpty
+                    ? "None"
+                    : "\(Formatting.songs(downloads.songCount)) · \(downloads.bytes.formatted(.byteCount(style: .file)))"
+            )
+            SettingsButton(title: "Remove all", destructive: true, enabled: !downloads.isEmpty) { confirming = true }
         }
         .confirmationDialog("Remove all downloads?", isPresented: $confirming, titleVisibility: .visible) {
             Button("Remove all", role: .destructive) { downloads.removeAll() }
         }
+    }
+
+    private static let qualities: [(value: AudioQuality, title: String)] = [
+        (value: .low, title: "Low"),
+        (value: .normal, title: "Normal"),
+        (value: .high, title: "High"),
+    ]
+    private static let counts: [(value: Int, title: String)] = [25, 50, 100, 200].map {
+        (value: $0, title: "\($0) songs")
     }
 }

@@ -18,6 +18,41 @@ extension PlayerController {
         if queue.playNextMany(offsets) { queueEdited() }
     }
 
+    /// Moves one entry to `index`, as dragging its handle by a row at a time gives; the row follows the finger
+    /// while it is dragged and the queue takes the new order once it is let go.
+    public func moveQueue(entryID id: Int, to index: Int) {
+        guard let from = queue.entries.firstIndex(where: { $0.id == id }),
+              queue.entries.indices.contains(index), from != index else { return }
+        // `move` takes a destination counted before the move, as SwiftUI's `onMove` gives it.
+        if queue.move(fromOffsets: IndexSet(integer: from), toOffset: index > from ? index + 1 : index) { queueEdited() }
+    }
+
+    /// Takes out the one entry, however many hold the same song.
+    public func removeQueue(entryID id: Int) {
+        guard let index = queue.entries.firstIndex(where: { $0.id == id }), index != queue.currentIndex else { return }
+        removeFromQueue(atOffsets: IndexSet(integer: index))
+    }
+
+    /// Clears the songs the queue lists, the ones the user and the page played queued, keeping the song playing and
+    /// AutoPlay's recommendations, so playback carries on into them. AutoPlay stays the setting it was.
+    public func clearQueue() {
+        continuing?.cancel()
+        cancelExtending()
+        let before = queue.revision
+        queue.clearExplicit()
+        if queue.revision != before { queueEdited() }
+    }
+
+    /// AutoPlay turned off: its songs stop being offered, and the song playing and the queue's own stay.
+    func dropAutoplay() {
+        autoplay?.cancel()
+        autoplayed = nil
+        cancelExtending()
+        let before = queue.revision
+        queue.removeAutoplay()
+        if queue.revision != before { queueEdited() }
+    }
+
     /// Also drops the rest of a playlist, or a radio, still on its way.
     public func clearUpcoming() {
         continuing?.cancel()

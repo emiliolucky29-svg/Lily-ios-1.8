@@ -1,0 +1,60 @@
+{
+  "format": "Lily BRIR v1",
+  "dataset": "IoSR Listening Room Multichannel BRIR dataset, University of Surrey, CC BY 4.0, DOI 10.15126/surreydata.00813511",
+  "licence": "Creative Commons Attribution 4.0; cite Francombe 2017",
+  "subject": "Cortex MK2 dummy head, front head angle, 22.2 loudspeakers",
+  "sofaFile": "IoSR_ListeningRoom_BRIRs.sofa",
+  "samplingRate": 48000,
+  "taps": 16384,
+  "sources": [
+    {
+      "source": "FL",
+      "requestedAzimuth": -60.0,
+      "measuredAzimuth": -60.0,
+      "elevation": 0.0,
+      "itdSamples": 24.0,
+      "rmsLeft": 0.00018030072446007908,
+      "rmsRight": 5.562170345050574e-05
+    },
+    {
+      "source": "FR",
+      "requestedAzimuth": 60.0,
+      "measuredAzimuth": 60.0,
+      "elevation": 0.0,
+      "itdSamples": -25.0,
+      "rmsLeft": 5.3035420207219826e-05,
+      "rmsRight": 0.0001847835062732533
+    },
+    {
+      "source": "C",
+      "requestedAzimuth": 0.0,
+      "measuredAzimuth": 0.0,
+      "elevation": 0.0,
+      "itdSamples": 0.0,
+      "rmsLeft": 9.604368677400183e-05,
+      "rmsRight": 9.54779447637161e-05
+    },
+    {
+      "source": "SL",
+      "requestedAzimuth": -90.0,
+      "measuredAzimuth": -90.0,
+      "elevation": 0.0,
+      "itdSamples": 32.0,
+      "rmsLeft": 0.0001922878199934947,
+      "rmsRight": 7.302020801824646e-05
+    },
+    {
+      "source": "SR",
+      "requestedAzimuth": 90.0,
+      "measuredAzimuth": 90.0,
+      "elevation": 0.0,
+      "itdSamples": -36.0,
+      "rmsLeft": 6.093635109284036e-05,
+      "rmsRight": 0.0001937525402710041
+    }
+  ],
+  "transformation": "24 loudspeakers at head angle 0, nearest the requested horizontal directions, first 16,384 taps; no resampling, no per-ear normalisation",
+  "rawBytes": 327680,
+  "rawSHA256": "e9794a0df7ef1aa09053102d7d20521ab5754656380a4ae82d97948338ccb02c",
+  "maxAbsoluteQuantisationError": 1.5258403522014179e-05
+}

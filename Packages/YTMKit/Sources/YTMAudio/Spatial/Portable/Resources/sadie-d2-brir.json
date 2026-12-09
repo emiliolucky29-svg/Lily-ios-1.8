@@ -1,0 +1,84 @@
+{
+  "format": "Lily BRIR v1",
+  "dataset": "SADIE II Database, release v2-2 (18-06-2024), Zenodo DOI 10.5281/zenodo.12092466",
+  "licence": "Apache-2.0, Copyright 2018 University of York; cite Armstrong, Thresh, Murphy, Xie 2018, DOI 10.3390/app8112029",
+  "subject": "D2",
+  "sofaFile": "D2_48K_24bit_0.3s_FIR_SOFA.sofa",
+  "sofaSHA256": "3c0f31d70f616f13ae67dfad0eb5f59f7d9ba53f74e56d83835dfc3530607782",
+  "samplingRate": 48000,
+  "taps": 16384,
+  "sources": [
+    {
+      "source": "FL",
+      "requestedAzimuth": 45.0,
+      "measuredAzimuth": 45.0,
+      "elevation": 0.0,
+      "itdSamples": 18.0,
+      "delayLeftFrames": 0.0,
+      "delayRightFrames": 0.0,
+      "delayScope": "one common delay per receiver for the whole set",
+      "rmsLeft": 0.013512018768837366,
+      "rmsRight": 0.003186271990613635
+    },
+    {
+      "source": "FR",
+      "requestedAzimuth": -45.0,
+      "measuredAzimuth": 315.0,
+      "elevation": 0.0,
+      "itdSamples": -19.0,
+      "delayLeftFrames": 0.0,
+      "delayRightFrames": 0.0,
+      "delayScope": "one common delay per receiver for the whole set",
+      "rmsLeft": 0.0031204556639397745,
+      "rmsRight": 0.013215641030905802
+    },
+    {
+      "source": "C",
+      "requestedAzimuth": 0.0,
+      "measuredAzimuth": 0.0,
+      "elevation": 0.0,
+      "itdSamples": 0.0,
+      "delayLeftFrames": 0.0,
+      "delayRightFrames": 0.0,
+      "delayScope": "one common delay per receiver for the whole set",
+      "rmsLeft": 0.00721161467377283,
+      "rmsRight": 0.007660581878027411
+    },
+    {
+      "source": "SL",
+      "requestedAzimuth": 90.0,
+      "measuredAzimuth": 90.0,
+      "elevation": 0.0,
+      "itdSamples": 422.0,
+      "delayLeftFrames": 0.0,
+      "delayRightFrames": 0.0,
+      "delayScope": "one common delay per receiver for the whole set",
+      "rmsLeft": 0.014160433107616997,
+      "rmsRight": 0.0031824194837969844
+    },
+    {
+      "source": "SR",
+      "requestedAzimuth": -90.0,
+      "measuredAzimuth": 270.0,
+      "elevation": 0.0,
+      "itdSamples": -36.0,
+      "delayLeftFrames": 0.0,
+      "delayRightFrames": 0.0,
+      "delayScope": "one common delay per receiver for the whole set",
+      "rmsLeft": 0.003403198910115327,
+      "rmsRight": 0.014255464971330045
+    }
+  ],
+  "layout": "5.0, front 45 degrees, centre 0, sides 90 degrees; SADIE D1 has no 30 or 110 degree measurements, so this build moves the front pair and the sides inwards and records it",
+  "encoding": "int16 little-endian, value / 32767, layout [source][ear][tap]; ear 0 left, 1 right",
+  "rawBytes": 327680,
+  "rawSHA256": "842a68392e4158d3724cd83f2802961fd8e96e92e74471ed71ce96c8e5bd6fa7",
+  "exactFloat64SHA256": "b39604db932dcddc2c3882ecab4d48da5d31bbe5ddd17bb64c9763d0702fd564",
+  "maxAbsoluteQuantisationError": 1.52587890625e-05,
+  "transformations": [
+    "selection of the 0-degree-elevation measurements nearest the requested azimuths",
+    "first 16384 taps kept",
+    "int16 quantisation as above",
+    "no resampling, no per-ear normalisation, no per-ear alignment, no synthetic tail"
+  ]
+}

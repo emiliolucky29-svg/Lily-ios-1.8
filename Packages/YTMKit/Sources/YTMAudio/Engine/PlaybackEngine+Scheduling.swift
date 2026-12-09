@@ -1,7 +1,9 @@
 import AVFoundation
+import os
 
 extension PlaybackEngine {
     func fill() {
+        prepareBlend()
         while aheadFrames < frames(Self.aheadSeconds), let (buffer, entry) = nextBuffer() {
             schedule(buffer, entry)
         }
@@ -38,7 +40,70 @@ extension PlaybackEngine {
         return nil
     }
 
+    // MARK: One item's sound, as heard
+
+    /// What an item gave when asked for its next frames.
+    private enum Supplied {
+        case frames(Int)
+        case waiting
+        case ended
+
+        var isEnded: Bool { if case .ended = self { true } else { false } }
+        var isWaiting: Bool { if case .waiting = self { true } else { false } }
+
+        /// The frames it can give: everything the buffer holds, or none, for an item that has ended.
+        var count: Int { if case .frames(let count) = self { count } else { .max } }
+    }
+
+    /// The item's next frames, at most `limit`, at `tempo` source frames for each frame played. A plain item gives
+    /// its decoder's; one whose tempo a blend moved gives its stretch's, fed from its decoder as it asks.
+    private func produce(_ track: Track, limit: Int, tempo: Double) -> Supplied {
+        guard limit > 0 else { return .waiting }
+        guard let stretch = track.stretch else {
+            switch track.supply() {
+            case .frames(let count): return .frames(count)
+            case .waiting: return .waiting
+            case .ended: return .ended
+            }
+        }
+        if track.finished { stretch.finish() }
+        feeding: while stretch.wanted(limit, rate: tempo) > 0 {
+            switch track.supply() {
+            case .waiting:
+                // What it holds is enough to fill the buffer it was asked for, though not all of it.
+                if stretch.available >= limit { break feeding }
+                return .waiting
+            case .ended:
+                stretch.finish()
+                break feeding
+            case .frames(let count):
+                guard let channels = track.channels else { return .waiting }
+                stretch.push(channels, count: count)
+                track.decoder?.consume(count)
+            }
+        }
+        let made = stretch.fill(limit, rate: tempo)
+        guard made > 0 else { return stretch.exhausted ? .ended : .waiting }
+        return .frames(made)
+    }
+
+    /// The frames its sound is in, wherever they are held until `consume`.
+    private func channels(_ track: Track) -> Crossfade.Channels? {
+        track.stretch.map(\.channels) ?? track.channels
+    }
+
+    private func consume(_ track: Track, _ count: Int) {
+        if let stretch = track.stretch {
+            stretch.consume(count)
+        } else {
+            track.decoder?.consume(count)
+        }
+    }
+
     private func decodedBuffer(_ track: Track, frames limit: Int) -> (AVAudioPCMBuffer, Scheduled)? {
+        if track.stretch != nil {
+            return stretchedBuffer(track, frames: limit)
+        }
         guard case .frames = track.supply(), let (buffer, out) = Self.buffer(track, frames: limit) else { return nil }
         let first = track.position
         let gain = gainRamp(track, frames: limit)
@@ -55,52 +120,63 @@ extension PlaybackEngine {
         return (buffer, Scheduled(track: track, first: first, frames: filled))
     }
 
+    /// The item once a blend has moved its tempo: its sound at its own tempo again, through the same stretch, so
+    /// its position never steps when the blend ends.
+    private func stretchedBuffer(_ track: Track, frames limit: Int) -> (AVAudioPCMBuffer, Scheduled)? {
+        guard case .frames(let available) = produce(track, limit: limit, tempo: 1), let channels = channels(track)
+        else { return nil }
+        let count = min(available, limit)
+        guard count > 0, let (buffer, out) = Self.buffer(track, frames: count) else { return nil }
+        let first = track.position
+        let gain = gainRamp(track, frames: count)
+        Crossfade.copy(channels, gain: gain, count: count, into: out, at: 0)
+        track.gain = gain.at(count)
+        consume(track, count)
+        buffer.frameLength = AVAudioFrameCount(count)
+        return (buffer, Scheduled(track: track, first: first, frames: count))
+    }
+
     /// Counts as the incoming item's buffer: the switch is heard as the fade starts.
     private func mixedBuffer(_ track: Track, under fade: Fade) -> (AVAudioPCMBuffer, Scheduled)? {
         let count = min(frames(Self.bufferSeconds), Int(fade.remaining))
-        guard track.supply() != .waiting, let (buffer, out) = Self.buffer(track, frames: count) else { return nil }
+        guard count > 0, let (buffer, out) = Self.buffer(track, frames: count) else { return nil }
         let first = track.position
         let gains = (incoming: gainRamp(track, frames: count), outgoing: gainRamp(fade.from, frames: count))
         var filled = 0
         while filled < count {
-            let incoming = track.supply()
-            if incoming == .waiting {
-                break
-            }
-            let outgoing = fade.from.supply()
-            // The outgoing item has fallen behind its download, so the fade waits for it too.
-            if outgoing == .waiting {
-                break
-            }
-            // Either side may have ended, and is silence from there.
-            let taken = min(Self.frames(in: incoming), Self.frames(in: outgoing), count - filled)
+            let position = fade.mixed + Int64(filled)
+            let outgoing = produce(fade.from, limit: count - filled, tempo: 1)
+            if outgoing.isWaiting { break }
+            var taken = min(outgoing.count, count - filled)
+            let incoming = produce(track, limit: taken, tempo: fade.rate(atFrame: position))
+            if incoming.isWaiting { break }
+            taken = min(taken, incoming.count)
+            guard taken > 0 else { break }
             Crossfade.mix(
-                incoming: incoming == .ended ? nil : track.channels.map { ($0, gains.incoming) },
-                outgoing: outgoing == .ended ? nil : fade.from.channels.map { ($0, gains.outgoing) },
+                incoming: incoming.isEnded ? nil : channels(track).map { ($0, gains.incoming) },
+                outgoing: outgoing.isEnded ? nil : channels(fade.from).map { ($0, gains.outgoing) },
                 count: taken,
-                at: fade.mixed + Int64(filled),
+                at: position,
                 of: fade.length,
                 trade: fade.trade,
+                lean: fade.lean,
                 into: out,
                 offset: filled
             )
-            if incoming != .ended {
-                track.decoder?.consume(taken)
-            }
-            if outgoing != .ended {
-                fade.from.decoder?.consume(taken)
-            }
+            if !incoming.isEnded { consume(track, taken) }
+            if !outgoing.isEnded { consume(fade.from, taken) }
             filled += taken
         }
         track.gain = gains.incoming.at(filled)
         fade.from.gain = gains.outgoing.at(filled)
+        let tempo = fade.tempo(over: filled)
         self.fade?.mixed += Int64(filled)
         if let fade = self.fade, fade.remaining <= 0 {
             self.fade = nil
         }
         guard filled > 0 else { return nil }
         buffer.frameLength = AVAudioFrameCount(filled)
-        return (buffer, Scheduled(track: track, first: first, frames: filled))
+        return (buffer, Scheduled(track: track, first: first, frames: filled, tempo: tempo))
     }
 
     /// The most a quiet track is turned up, +3 dB, as its peaks are unknown and quiet tracks are often the
@@ -130,36 +206,83 @@ extension PlaybackEngine {
         return (buffer, UnsafePointer(out))
     }
 
+    /// The end a blend will need, asked for as soon as one is in sight: fetched early, it is analysed as deeply on a
+    /// song still streaming as on one on disk, so both blends are drawn from the same music.
+    private func prepareBlend() {
+        guard nextTransition == .automix, next != nil, let track = producing else { return }
+        track.prefetchTail(seconds: Automix.prefetchTailSeconds)
+    }
+
     /// Cuts at most `silenceTrimSeconds` of trailing silence so the blend ends where the music does. A next item of
     /// another rate follows with a gap instead.
-    private func planFade() {
-        guard plan == nil, let next, next.leadTrimmed, let track = producing,
-              let rate = track.sampleRate, next.sampleRate == rate, track.length != nil else { return }
+    private func planFade() {        guard plan == nil, let next, next.leadTrimmed, let track = producing,
+              let rate = track.sampleRate, next.sampleRate == rate, let declared = track.declaredEnd else { return }
         let limit = Int64(AudioPlayer.silenceTrimSeconds * rate)
-        let (end, length, trade): (Int64, Int64, Automix.Trade?)
+        let (end, length, trade, tempo, lean): (Int64, Int64, Automix.Trade?, (Double, Double), Double)
+        var relay = false
+        var tail: Automix.Analysis?
         switch nextTransition {
         case .gapless:
             return
         case .crossfade(let seconds):
             guard let found = track.soundEnd(limit: limit) else { return }
-            (end, length, trade) = (found, Int64(seconds * rate), nil)
+            (end, length, trade, tempo, lean) = (found, Int64(seconds * rate), nil, (1, 1), 1)
         case .automix:
-            guard let intro = next.intro(frames: Int64(Automix.introSeconds * rate)),
-                  let (found, tail) = track.tail(limit: limit, frames: Int64(Automix.tailSeconds * rate)) else { return }
-            // Within what is yet to be scheduled, so the beats still land together.
-            let mix = Automix.plan(tail: tail, intro: intro, rate: rate, room: Int(max(found - track.position, 0)))
-            (end, length, trade) = (found, Int64(mix.frames), Automix.Trade(mix, rate: rate))
+            guard let intro = next.intro(frames: Int64(Automix.introSeconds * rate)) else { return }
+            // Its own end where its file is complete, the length its container states where it is still streaming.
+            let heard = track.tail(end: declared, limit: limit, frames: Int64(Automix.tailSeconds * rate))
+            // Its end's bytes may still be coming, the prefetch ahead of them: wait while there is room for a blend
+            // worth waiting for, then mix what has arrived, the whole of it or none.
+            if heard == nil, declared - track.position > Int64(3 * Automix.minSeconds * rate) { return }
+            let found = heard?.end ?? declared
+            let room = Int(max(found - track.position, 0))
+            // Within what is yet to be scheduled, so the beats still land together. Its end's bytes never coming
+            // leaves the blend drawn from the incoming item alone, which is the last of the fallbacks.
+            let mix: Automix.Mix
+            if let heard {
+                mix = Automix.plan(tail: heard.analysis, intro: intro, rate: rate, room: room)
+            } else {
+                Logger.audio.debug("Automix: its end was not read, a plain blend of \(room) frames")
+                mix = Automix.plan(end: found, intro: intro, rate: rate, room: room)
+            }
+            (end, length, trade, tempo, lean) = (found, Int64(mix.frames), Automix.Trade(mix, rate: rate), (mix.rate, mix.rateEnd), mix.lean)
+            (relay, tail) = (mix.kind == .relay, heard?.analysis)
         }
         // What is scheduled already plays as it is, so a late plan shortens the fade.
-        let start = max(end - length, track.position)
-        plan = FadePlan(from: track, start: start, length: max(end - start, 0), trade: trade)
+        var start = max(end - length, track.position)
+        // A relay cuts between phrases, on the outgoing item's last downbeat before its end, not across theirs.
+        if relay, let bars = tail?.bars, bars.period > 1 {
+            let beat = ((Double(end) - bars.first) / bars.period).rounded(.down)
+            let downbeat = Int64(bars.first + beat * bars.period)
+            if downbeat >= track.position, downbeat < end {
+                start = downbeat
+            }
+        }
+        plan = FadePlan(
+            from: track, start: start, length: max(end - start, 0), trade: trade,
+            rate: tempo.0, rateEnd: tempo.1, lean: lean
+        )
     }
 
     private func beginFade(_ plan: FadePlan) {
         self.plan = nil
         producing = next
         next = nil
-        fade = plan.length > 0 ? Fade(from: plan.from, length: plan.length, trade: plan.trade) : nil
+        // Its beat is taken to the outgoing item's as the blend starts, and kept to its end.
+        if plan.rate != 1 || plan.rateEnd != 1 {
+            producing?.beginStretch()
+        }
+        fade = plan.length > 0
+            ? Fade(
+                from: plan.from, length: plan.length, trade: plan.trade,
+                rate: plan.rate, rateEnd: plan.rateEnd, lean: plan.lean
+            )
+            : nil
+        // A blend too short to be heard still takes its tempo: the switch is a step of its own.
+        if fade == nil, let track = producing, plan.rate != 1 || plan.rateEnd != 1, let rate = track.sampleRate {
+            track.dropStretch()
+            clock.pin(Double(track.position) / rate, since: nil)
+        }
     }
 
     private func followOn() -> Bool {
@@ -193,8 +316,14 @@ extension PlaybackEngine {
         aheadFrames += entry.frames
         scheduled.append(entry)
         let generation = generation
+        let presentationDelay = graph.processingLatency
         graph.player.scheduleBuffer(buffer, completionCallbackType: .dataRendered) { [weak self] _ in
-            self?.send { $0.rendered(generation) }
+            guard let self else { return }
+            // Keep the entry alive until its last samples have crossed the common DSP delay.
+            // The generation check inside rendered() discards completions from a seek/stop.
+            self.queue.asyncAfter(deadline: .now() + presentationDelay) {
+                self.assumeIsolated { $0.rendered(generation) }
+            }
         }
         if !entry.track.hasSounded {
             entry.track.hasSounded = true
@@ -228,7 +357,14 @@ extension PlaybackEngine {
     private func drained() {
         guard let track = producing else { return }
         if track.finished, fade == nil {
-            ended()
+            // Let the finite HRIR and the decaying rear all-passes ring out at true EOF, not at gapless joins.
+            let token = generation
+            queue.asyncAfter(deadline: .now() + graph.processingTail) { [self] in
+                assumeIsolated { engine in
+                    guard engine.generation == token, engine.scheduled.isEmpty else { return }
+                    engine.ended()
+                }
+            }
         } else if playerRunning {
             resetPlayer()
             clock.hold()
@@ -324,7 +460,7 @@ extension PlaybackEngine {
             return
         }
         playerRunning = true
-        clock.run()
+        clock.run(after: graph.processingLatency)
     }
 
     private func outputFailed() {
@@ -335,19 +471,20 @@ extension PlaybackEngine {
         }
     }
 
-    /// Pins the clock to the frame of the item heard that the player renders now.
+    /// Pins the clock to the frame of the item heard that the player renders now. Through a blend the item's sound
+    /// moves on faster or slower than the frames played, so each buffer's own tempo carries it a step's worth.
     private func pinClock() {
         guard let heard, let rate = heard.sampleRate,
               let last = scheduled.last(where: { $0.track === heard }) else { return }
-        let end = Double(last.first + Int64(last.frames)) / rate
+        let end = (Double(last.first) + Double(last.frames) * last.tempo) / rate
         guard playerRunning, let (sample, hostTime) = graph.renderedSample(),
               let entry = scheduled.first(where: { $0.track === heard && sample < $0.start + Int64($0.frames) })
         else {
             clock.pin(min(clock.position(), end), since: nil)
             return
         }
-        let frame = entry.first + max(sample - entry.start, 0)
-        clock.pin(Double(frame) / rate, since: hostTime, limit: end)
+        let frame = Double(entry.first) + Double(max(sample - entry.start, 0)) * entry.tempo
+        clock.pin(frame / rate, since: hostTime, limit: end)
     }
 
     func updateBuffering() {

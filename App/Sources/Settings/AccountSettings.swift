@@ -6,25 +6,60 @@ struct AccountSettings: View {
 
     var body: some View {
         @Bindable var settings = app.settings
-        AccountRow()
+        SettingsGroup {
+            AccountRow()
+        }
         if app.isSignedIn {
-            ToggleRow(
-                label: "YouTube history",
-                detail: "Adds songs played here to your YouTube Music history, so your recommendations and Listen again reflect them.",
-                isOn: $settings.value.youtubeHistory
-            )
-            ToggleRow(
-                label: "Like and dislike buttons",
-                detail: "Shows them beside the song playing. Liking adds a song to your Liked music; disliking steers your recommendations away from it.",
-                isOn: $settings.value.ratingButtons
-            )
+            SettingsGroup(title: "YouTube", footer: "Songs you play count towards your history and recommendations.") {
+                ToggleRow(label: "History", isOn: $settings.value.youtubeHistory)
+                ToggleRow(label: "Like buttons", isOn: $settings.value.ratingButtons)
+            }
         }
-        LastFMRow()
-        ListenBrainzRow()
-        ProxyRow()
+        SettingsGroup(title: "Scrobbling") {
+            LastFMRow()
+            ListenBrainzRow()
+        }
+        SettingsGroup(title: "Network", footer: "Follows the iOS proxy unless an address is given here. Applies from Lily's next start.") {
+            ProxyRow()
+        }
         if let version = AppRelease.version {
-            VersionRow(version: version)
+            SettingsGroup(title: "About") {
+                VersionRow(version: version)
+            }
         }
+    }
+}
+
+private struct AccountRow: View {
+    @Environment(AppModel.self) private var app
+    @Environment(\.theme) private var theme
+
+    var body: some View {
+        HStack(spacing: 14) {
+            AccountPhoto(size: 52)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 3) {
+                Text(app.isSignedIn ? app.account?.name ?? "Signed in" : "Not signed in")
+                    .scaledFont(19, weight: .semibold)
+                    .foregroundStyle(theme.text)
+                    .lineLimit(1)
+                Text(app.isSignedIn ? "Your library and history come from YouTube." : "Sign in to see your library and history.")
+                    .scaledFont(13)
+                    .foregroundStyle(theme.textSecondary)
+                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            if app.isSignedIn {
+                RowAction(title: "Sign out") { Task { await app.signOut() } }
+            } else {
+                RowAction(title: "Sign in") { app.sheet = .signIn }
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 14)
+        .frame(minHeight: 64)
+        .background(theme.menu)
     }
 }
 
@@ -37,10 +72,9 @@ private struct VersionRow: View {
     @Environment(\.openURL) private var openURL
 
     var body: some View {
-        SettingRow(label: "Lily \(version)") {
+        SettingRow(label: "Lily \(version)", detail: app.hasUpdate ? "A new version is ready." : "") {
             if app.hasUpdate {
                 update
-                    .buttonStyle(PressScale(scale: 0.95))
             }
         }
     }
@@ -50,6 +84,7 @@ private struct VersionRow: View {
         let installers = Installer.onPhone
         if installers.isEmpty {
             Button(action: openReleasePage) { label }
+                .buttonStyle(SettingsPress())
         } else {
             Menu {
                 ForEach(installers, id: \.name) { installer in
@@ -62,10 +97,9 @@ private struct VersionRow: View {
         }
     }
 
-    /// Inside the button, so the whole 44 pt is tappable.
     private var label: some View {
-        Text("Update available")
-            .scaledFont(13, weight: .semibold)
+        Text("Update")
+            .scaledFont(15, weight: .semibold)
             .foregroundStyle(theme.accent)
             .frame(minHeight: 44)
             .contentShape(.rect)
@@ -91,29 +125,4 @@ private struct Installer {
     ]
     .compactMap { name, prefix in URL(string: prefix + AppRelease.ipa).map { Installer(name: name, link: $0) } }
     .filter { UIApplication.shared.canOpenURL($0.link) }
-}
-
-private struct AccountRow: View {
-    @Environment(AppModel.self) private var app
-
-    var body: some View {
-        HStack(spacing: 12) {
-            if app.isSignedIn {
-                AccountPhoto(size: 40)
-                    .accessibilityHidden(true)
-            }
-            SettingRow(
-                label: app.isSignedIn ? app.account?.name ?? "Signed in" : "Not signed in",
-                detail: app.isSignedIn
-                    ? "Your library and history come from your YouTube account."
-                    : "Sign in to see your library and history."
-            ) {
-                if app.isSignedIn {
-                    PillButton(title: "Sign out", small: true) { Task { await app.signOut() } }
-                } else {
-                    PillButton(title: "Sign in", small: true) { app.sheet = .signIn }
-                }
-            }
-        }
-    }
 }

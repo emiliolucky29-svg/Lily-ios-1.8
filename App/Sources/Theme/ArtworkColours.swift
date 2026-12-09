@@ -7,11 +7,13 @@ nonisolated struct ArtworkColours: Equatable, Sendable {
     let vivid: RGB?
     /// `ArtworkPalette.meshEdge` squared, row by row from the top.
     let mesh: [RGB]
+    /// Broad, independently sampled regions for the lyrics, without the legacy mesh's narrow lightness band.
+    let atmosphere: [RGB]
 
     @concurrent
     static func of(_ image: CGImage) async -> ArtworkColours {
         let (accent, mesh) = ArtworkPalette.colours(image)
-        return ArtworkColours(vivid: ArtworkPalette.vivid(accent), mesh: mesh)
+        return ArtworkColours(vivid: ArtworkPalette.vivid(accent), mesh: mesh, atmosphere: ArtworkPalette.atmosphere(image))
     }
 
     /// Nil when the artwork can't be had.

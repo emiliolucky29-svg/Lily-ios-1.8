@@ -112,41 +112,31 @@ struct PlayButton: View {
     }
 }
 
-/// A page header's labelled button: the accent for the main action, a tonal wash for the rest.
-struct ActionPill: View {
+/// A page header's round action: the main one filled with the accent, the rest a tonal wash.
+struct CircleAction: View {
     let icon: Icon
-    let title: String
     var primary = false
-    /// The icon alone, in a circle, where the row is too narrow for the words.
-    var compact = false
+    /// Tinted with the accent while on, as a saved album or a subscribed artist.
+    var active = false
+    var size: CGFloat = 48
+    var iconSize: CGFloat = 22
+    /// Spoken in place of the icon.
+    let label: String
+    var feedback: SensoryFeedback? = nil
     let action: () -> Void
 
     @Environment(\.theme) private var theme
 
     var body: some View {
-        // The accent stays readable as text in every look, so it stands out without a solid fill.
-        let foreground = primary ? theme.accent : theme.text
-        FeedbackButton(feedback: .play, action: action) {
-            HStack(spacing: 8) {
-                IconView(icon: icon, size: 22, colour: foreground)
-                if !compact {
-                    Text(title)
-                        .scaledFont(15, weight: .bold)
-                        .foregroundStyle(foreground)
-                        .lineLimit(1)
-                        .fixedSize()
-                }
-            }
-            .padding(.leading, compact ? 0 : 16)
-            .padding(.trailing, compact ? 0 : 20)
-            .frame(width: compact ? 48 : nil, height: 48)
-            .background {
-                Capsule().fill(primary ? theme.accent.opacity(0.18) : theme.hover)
-            }
-            .contentShape(Capsule())
+        FeedbackButton(feedback: feedback, action: action) {
+            IconView(icon: icon, size: iconSize, colour: primary ? theme.onColour : active ? theme.accent : theme.text)
+                .frame(width: size, height: size)
+                .background(Circle().fill(primary ? theme.accent : theme.hover))
+                .contentShape(Circle())
         }
-        .buttonStyle(PressScale(scale: 0.96))
-        .accessibilityLabel(title)
+        .buttonStyle(PressScale(scale: 0.94))
+        .accessibilityLabel(label)
+        .accessibilityAddTraits(active ? .isSelected : [])
     }
 }
 

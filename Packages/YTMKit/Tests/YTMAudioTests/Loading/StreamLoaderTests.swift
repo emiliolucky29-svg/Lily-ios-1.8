@@ -99,6 +99,30 @@ struct StreamLoaderTests {
         #expect(try Data(contentsOf: cached) == file)
     }
 
+    /// A blend needs the end of the song early, so the last ranges are fetched as soon as the reader is far enough
+    /// ahead to spare the bandwidth, and the file still arrives in order for its decoder.
+    @Test func fetchesTheEndOfAFileOnceTheReaderIsAhead() async throws {
+        let megabyte = StreamLoader.rangeLength
+        let file = Data((0..<Int(6 * megabyte)).map { UInt8(truncatingIfNeeded: $0 &* 31) })
+        let item = try AudioItem.fixture("song", length: file.count)
+        let source = RecordingByteSource(files: ["song": file])
+        let loader = try StreamLoader(item: item, cache: cache)
+        loader.tailBytes = 2 * megabyte
+        var received = Data()
+        var elsewhere = 0
+        let failure = await loader.run(source: source) { received.append($0) } onElsewhere: {
+            elsewhere += 1
+        }
+        let expected: [Range<Int64>] = [
+            0..<megabyte, megabyte..<2 * megabyte, 4 * megabyte..<5 * megabyte, 5 * megabyte..<6 * megabyte,
+            2 * megabyte..<3 * megabyte, 3 * megabyte..<4 * megabyte,
+        ]
+        #expect(failure == nil && received == file, "the bytes from the start, in order")
+        #expect(elsewhere > 0, "the end's bytes land before the ones between")
+        #expect(source.ranges == expected, "the two that put the reader ahead, then the end, then the rest: \(source.ranges)")
+        #expect(loader.isComplete)
+    }
+
     @Test func leavesARangeTheReaderSeeksOutOf() async throws {
         let megabyte = StreamLoader.rangeLength
         let file = Data((0..<Int(3 * megabyte + 100)).map { UInt8(truncatingIfNeeded: $0 &* 31) })

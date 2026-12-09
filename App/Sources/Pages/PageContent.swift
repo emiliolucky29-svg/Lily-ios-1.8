@@ -7,6 +7,8 @@ struct PageContent: View {
     let route: Route
     /// Nil for a page held on the device, as the songs played are.
     var model: PageModel?
+    /// Drawn above everything the page itself has, as Library's title, filters and shortcuts.
+    var lead: AnyView?
 
     @Environment(AppModel.self) private var app
     @Environment(\.theme) private var theme
@@ -68,9 +70,8 @@ struct PageContent: View {
         .onGeometryChange(for: Bool.self) { $0.size.width > $0.size.height } action: { isWide = $0 }
         // The scroll view is a new one, at the top, either side of the change.
         .onChange(of: splitHeader == nil) { sticky.shown = false }
-        .background { theme.panel.modifier(PastEdges()).ignoresSafeArea() }
-        .navigationTitle(page.header?.title ?? "")
-        .toolbarTitleDisplayMode(.inline)
+        .background { (route == .home ? theme.home : theme.panel).modifier(PastEdges()).ignoresSafeArea() }
+        .modifier(PageTitle(title: page.header?.title))
         .toolbar {
             if let header = page.header {
                 ToolbarItem(placement: .principal) {
@@ -96,7 +97,7 @@ struct PageContent: View {
             }
         }
         // The cards' art is fetched as the page is built, rather than as each scrolls in, and stops once it is left.
-        .task(id: [cardCount, model?.replacements ?? 0]) { await prefetchArt() }
+        .task(id: [cardCount, model?.replacements ?? 0, Int(frame.width.rounded())]) { await prefetchArt() }
         .task {
             try? await Task.sleep(for: .seconds(Self.arrival))
             arrived = true
@@ -107,8 +108,15 @@ struct PageContent: View {
 
     /// An album's or playlist's header, beside its tracks rather than over them.
     private var splitHeader: PageHeader? {
-        guard Fold.isSplit(sizeClass, isWide: isWide), let header = page.header, !header.banner, header.thumbnail != nil else { return nil }
+        guard !compactHeader, Fold.isSplit(sizeClass, isWide: isWide), let header = page.header, !header.banner,
+              header.thumbnail != nil
+        else { return nil }
         return header
+    }
+
+    /// History and Downloads list their songs from under a header one line tall, so the first row is soon in reach.
+    private var compactHeader: Bool {
+        route == .history || route == .downloads
     }
 
     private var tint: PageTint {
@@ -125,6 +133,8 @@ struct PageContent: View {
     private func headerView(_ header: PageHeader) -> PageHeaderView {
         PageHeaderView(
             header: header,
+            route: route,
+            compact: compactHeader,
             canPlay: canPlay,
             canShuffle: canPlay || header.shufflePlaylistId != nil,
             canRadio: header.radioId != nil,
@@ -149,41 +159,50 @@ struct PageContent: View {
         return ScrollView {
             LazyVStack(alignment: .leading, spacing: 0) {
                 if route == .home {
-                    Greeting()
-                }
-                if route == .library, let model {
-                    PinnedRow(model: model, width: width)
-                }
-                if !isSplit, let header = page.header {
-                    headerView(header)
-                }
-                let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
-                ForEach(page.sections.indices, id: \.self) { index in
-                    SectionRows(section: page.sections[index], width: width)
-                        // Its own songs are the first section's; any after are YouTube's suggestions.
-                        .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
-                }
-                // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
-                if let more = page.more {
-                    VStack(alignment: .leading, spacing: 0) {
-                        if more.isShelves {
-                            SectionBones(layouts: model?.shelvesToCome ?? [])
-                        } else if case .cards? = page.sections.first {
-                            GridBones()
-                        } else {
-                            TrackBones(count: 3, art: true)
+                    // Only the references' two shelves, from the account's own feed and this phone's history.
+                    HomeTitle()
+                    if let picks = topPicks {
+                        SectionRows(section: .cards(picks), width: width, posters: true)
+                    }
+                    HomeRecentlyPlayed(tracks: app.history.history.tracks)
+                } else {
+                    if let lead {
+                        lead
+                    }
+                    if route == .library, let model {
+                        PinnedRow(model: model, width: width)
+                    }
+                    if !isSplit, let header = page.header {
+                        headerView(header)
+                    }
+                    let ownPlaylist = app.ownPlaylist(model) == nil ? nil : model
+                    ForEach(page.sections.indices, id: \.self) { index in
+                        SectionRows(section: page.sections[index], width: width)
+                            // Its own songs are the first section's; any after are YouTube's suggestions.
+                            .environment(\.ownPlaylist, index == 0 ? ownPlaylist : nil)
+                    }
+                    // The rest loads while the page is on screen (`PageScreen`), or as these scroll in.
+                    if let more = page.more {
+                        VStack(alignment: .leading, spacing: 0) {
+                            if more.isShelves {
+                                SectionBones(layouts: model?.shelvesToCome ?? [])
+                            } else if case .cards? = page.sections.first {
+                                GridBones()
+                            } else {
+                                TrackBones(count: 3, art: true)
+                            }
                         }
+                        .skeleton()
+                        .task(id: model?.step) {
+                            guard route.pagesOnScroll else { return }
+                            // A step that pushes these off screen cancels this before it asks for the next.
+                            await Task.yield()
+                            guard !Task.isCancelled else { return }
+                            await model?.loadMore(in: app)
+                        }
+                        // Gone before the shelves fading in over them show; songs pop in, so theirs go at once.
+                        .transition(more.isShelves ? .opacity.animation(.linear(duration: 0.18)) : .identity)
                     }
-                    .skeleton()
-                    .task(id: model?.step) {
-                        guard route.pagesOnScroll else { return }
-                        // A step that pushes these off screen cancels this before it asks for the next.
-                        await Task.yield()
-                        guard !Task.isCancelled else { return }
-                        await model?.loadMore(in: app)
-                    }
-                    // Gone before the shelves fading in over them show; songs pop in, so theirs go at once.
-                    .transition(more.isShelves ? .opacity.animation(.linear(duration: 0.18)) : .identity)
                 }
             }
             // A step's shelves fade in once the page's own fade is over, so the two don't compound.
@@ -191,7 +210,8 @@ struct PageContent: View {
             .onChange(of: page.more != nil, initial: true) { stepDue = $1 }
             .padding(.bottom, Metrics.pageBottom)
             .background(alignment: .top) {
-                if !isSplit {
+                // Home keeps its flat background, so nothing tints the artwork it leads with.
+                if !isSplit, route != .home {
                     tint.modifier(PastEdges())
                 }
             }
@@ -222,6 +242,20 @@ struct PageContent: View {
         !page.headerTracks.isEmpty
     }
 
+    /// Home's recommendations: the feed's first carousel, under the references' title, with the feed's other shelves
+    /// left out, so Home shows nothing else.
+    private var topPicks: CardSection? {
+        guard route == .home else { return nil }
+        let shelves = page.sections.compactMap { section -> CardSection? in
+            guard case .cards(let cards) = section, cards.layout == .carousel, !cards.cards.isEmpty else { return nil }
+            return cards
+        }
+        guard var picks = shelves.first else { return nil }
+        picks.title = "Top Picks for You"
+        picks.more = nil
+        return picks
+    }
+
     /// So a further step that adds cards fetches their art too, and one that only adds songs fetches nothing.
     private var cardCount: Int {
         page.sections.reduce(0) { count, section in
@@ -239,9 +273,18 @@ struct PageContent: View {
         guard !Task.isCancelled else { return }
         var cards: [String] = []
         for case .cards(let s) in page.sections where [.carousel, .grid, .speedDial].contains(s.layout) {
+            // Home's carousel is the posters below, which are asked for at their own size.
+            if route == .home, s.layout == .carousel { continue }
             cards += s.cards.compactMap(\.thumbnail)
         }
         await ImagePipeline.shared.prefetch(cards, pixelEdge: CardView.artPixels(scale: displayScale))
+        // Home's posters are cut taller than its other cards, so they are asked for at their own size.
+        guard let picks = topPicks else { return }
+        let posterWidth = Metrics.posterWidth(in: max(0, frame.width - 2 * Metrics.pagePadding))
+        let posters = picks.cards.compactMap(\.thumbnail)
+        await ImagePipeline.shared.prefetch(
+            posters, pixelEdge: PosterCard.artPixels(width: posterWidth, scale: displayScale)
+        )
     }
 
     private var tintSource: TintSource? {
@@ -270,26 +313,36 @@ private struct PinnedRow: View {
     }
 }
 
-private struct Greeting: View {
+/// Home's large heading and account action sit together above its personalized shelves.
+private struct HomeTitle: View {
     @Environment(\.theme) private var theme
 
     var body: some View {
-        Text(Self.greeting(hour: Calendar.current.component(.hour, from: .now)))
-            .scaledFont(32, weight: .heavy)
-            .foregroundStyle(theme.text)
-            .lineLimit(1)
-            .minimumScaleFactor(0.7)
-            .accessibilityAddTraits(.isHeader)
-            .padding(.horizontal, Metrics.pagePadding)
-            .frame(height: Metrics.greetingHeight, alignment: .bottom)
+        HStack(alignment: .center) {
+            Text("Home")
+                .scaledFont(34, weight: .bold)
+                .foregroundStyle(theme.text)
+                .lineLimit(1)
+                .accessibilityAddTraits(.isHeader)
+            Spacer(minLength: 12)
+            AccountButton(edge: 44, size: 32)
+        }
+        .padding(.horizontal, Metrics.pagePadding)
+        .frame(height: Metrics.greetingHeight)
     }
+}
 
-    private static func greeting(hour: Int) -> String {
-        switch hour {
-        case 4..<12: "Good morning"
-        case 12..<18: "Good afternoon"
-        case 18..<23: "Good evening"
-        default: "Good night"
+/// A page with a header names itself in the bar; one without, as Library, leaves the bar to its own screen.
+private struct PageTitle: ViewModifier {
+    let title: String?
+
+    func body(content: Content) -> some View {
+        if let title, !title.isEmpty {
+            content
+                .navigationTitle(title)
+                .toolbarTitleDisplayMode(.inline)
+        } else {
+            content
         }
     }
 }
@@ -384,5 +437,11 @@ private struct Refresh: ViewModifier {
 private extension Continuation {
     var isShelves: Bool {
         if case .shelves = self { true } else { false }
+    }
+}
+
+private extension YTMCore.Section {
+    var isCards: Bool {
+        if case .cards = self { true } else { false }
     }
 }

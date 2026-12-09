@@ -3,10 +3,10 @@ import SwiftUI
 /// Material Symbols paths on a 24×24 grid, all parsed once on the first draw.
 nonisolated enum Icon: CaseIterable, Sendable {
     case home, homeOutline, explore, library, search
-    case play, pause, next, previous, shuffle, sparkle, `repeat`, repeatOne
+    case play, pause, next, previous, backward, forward, shuffle, sparkle, `repeat`, repeatOne
     case volume, volumeLow, volumeOff
     case close, queue, lyrics, radio, account, note, more, clock, history
-    case thumbUp, thumbUpFilled, thumbDown, thumbDownFilled, check, add, chevron
+    case thumbUp, thumbUpFilled, thumbDown, thumbDownFilled, check, add, chevron, star
     case download, downloaded, pin, saveToPlaylist, inLibrary, airplay, bedtime
 
     var path: Path { Self.paths[self] ?? Path() }
@@ -25,6 +25,9 @@ nonisolated enum Icon: CaseIterable, Sendable {
         case .pause: "M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"
         case .next: "M6 18l8.5-6L6 6v12zM16 6v12h2V6h-2z"
         case .previous: "M6 6h2v12H6zm3.5 6l8.5 6V6z"
+        // Two triangles, as the player's own skip draws them, wide and without the bar.
+        case .forward: "M2 6l9 6-9 6zM12 6l9 6-9 6z"
+        case .backward: "M22 6l-9 6 9 6zM12 6l-9 6 9 6z"
         case .shuffle: "M10.59 9.17L5.41 4 4 5.41l5.17 5.17 1.42-1.41zM14.5 4l2.04 2.04L4 18.59 5.41 20 17.96 7.46 20 9.5V4h-5.5zm.33 9.41l-1.41 1.41 3.13 3.13L14.5 20H20v-5.5l-2.04 2.04-3.13-3.13z"
         case .sparkle: "M19 9l1.25-2.75L23 5l-2.75-1.25L19 1l-1.25 2.75L15 5l2.75 1.25L19 9zm-7.5.5L9 4 6.5 9.5 1 12l5.5 2.5L9 20l2.5-5.5L17 12l-5.5-2.5zM19 15l-1.25 2.75L15 19l2.75 1.25L19 23l1.25-2.75L23 19l-2.75-1.25L19 15z"
         case .repeat: "M7 7h10v3l4-4-4-4v3H5v6h2V7zm10 10H7v-3l-4 4 4 4v-3h12v-6h-2v4z"
@@ -48,6 +51,8 @@ nonisolated enum Icon: CaseIterable, Sendable {
         case .check: "M9 16.17L4.83 12l-1.42 1.41L9 19 21 7l-1.41-1.41z"
         case .add: "M19 13h-6v6h-2v-6H5v-2h6V5h2v6h6v2z"
         case .chevron: "M8.59 16.59L13.17 12 8.59 7.41 10 6l6 6-6 6-1.41-1.41z"
+        // The same outline filled or, stroked, outlined, as the player's favourite button draws it.
+        case .star: "M12 17.27L18.18 21l-1.64-7.03L22 9.24l-7.19-.61L12 2 9.19 8.63 2 9.24l5.46 4.73L5.82 21z"
         case .download: "M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z"
         case .downloaded: "M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10 10-4.49 10-10S17.51 2 12 2zM11 10V6h2v4h3l-4 4-4-4h3zM17 17H7v-2h10v2z"
         case .pin: "M16 9V4h1c.55 0 1-.45 1-1s-.45-1-1-1H7c-.55 0-1 .45-1 1s.45 1 1 1h1v5c0 1.66-1.34 3-3 3v2h5.97v7l1 1 1-1v-7H19v-2c-1.66 0-3-1.34-3-3z"
