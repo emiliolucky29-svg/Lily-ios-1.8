@@ -1,0 +1,100 @@
+# Builds Lily's unsigned Release .ipa for a physical iPhone by hand, from a phone, and leaves a temporary download
+# link beside the run's artifact. It is the repository's own pipeline, scripts/build-ipa.sh, with --upload: nothing here
+# compiles the app its own way, holds an Apple ID, a certificate or a provisioning profile, or publishes a release.
+name: Build iOS Unsigned IPA
+
+on:
+  # Run by hand: Actions ▸ Build iOS Unsigned IPA ▸ Run workflow. Kept off pushes on purpose, as CI already builds
+  # every commit and Release builds the same .ipa when the version changes, both on billed macOS minutes.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  # A new run replaces one still building the same branch, as only the newest .ipa is wanted.
+  group: unsigned-ipa-${{ github.ref }}
+  cancel-in-progress: true
+
+defaults:
+  run:
+    shell: bash
+
+env:
+  # The project needs Xcode 27.2 (Swift 6.4 tools, iOS 26 APIs): the xcode-27 image carries it, and it isn't the
+  # image's default Xcode, so it is chosen here.
+  DEVELOPER_DIR: /Applications/Xcode_27.2.app/Contents/Developer
+
+jobs:
+  ipa:
+    name: IPA
+    runs-on: xcode-27
+    timeout-minutes: 45
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Nothing here pushes, so the token is of no use once the code is on disk.
+          persist-credentials: false
+
+      - name: Check the toolchain
+        run: |
+          set -euo pipefail
+          if [[ ! -d $DEVELOPER_DIR ]]; then
+            echo "::error::Xcode isn't at $DEVELOPER_DIR on this runner image: $(ls -d /Applications/Xcode*.app | tr '\n' ' ')."
+            exit 1
+          fi
+          {
+            echo '### Toolchain'
+            echo '```'
+            xcodebuild -version
+            xcode-select -p
+            swift --version
+            echo '```'
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      # The whole release pipeline, without a release: it compiles for iPhone, packages, validates, publishes to
+      # artifacts/ with its checksum and build-info.json, and --upload sends the .ipa to tmpfiles and prints the link it
+      # then verifies. There are no secrets to add: no Last.fm key is needed to build, and this publishes nothing.
+      - name: Build the unsigned IPA, and upload it for a link
+        run: |
+          set -euo pipefail
+          zsh scripts/build-ipa.sh --upload 2>&1 | tee "$RUNNER_TEMP/build.log"
+          link=$(sed -n 's/^\(https:\/\/[^ ]*\)$/\1/p' "$RUNNER_TEMP/build.log" | tail -1)
+          if [[ -z $link ]]; then
+            link=$(grep -oE 'https://[^ ]*tmpfiles[^ ]*' "$RUNNER_TEMP/build.log" | tail -1 || true)
+          fi
+          {
+            echo '### Download the IPA'
+            echo
+            if [[ -n $link ]]; then
+              echo "[Lily.ipa]($link)"
+              echo
+              echo 'That link is a temporary host and it expires; the artifact of this run stays for a few days.'
+            else
+              echo 'The build printed no temporary link; download the .ipa from this run'"'"'s artifacts.'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the unsigned IPA
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: Lily-iOS-Unsigned
+          path: |
+            artifacts/Lily.ipa
+            artifacts/Lily.ipa.sha256
+            artifacts/build-info.json
+          # A run that uploads nothing but a log must not read as a success.
+          if-no-files-found: error
+          retention-days: 14
+          # The .ipa is a zip already; compressing it again only costs the runner time.
+          compression-level: 0
+
+      - name: Keep the logs of a failed build
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: iOS-Build-Logs
+          path: ${{ runner.temp }}/*.log
+          if-no-files-found: warn
+          retention-days: 14
